@@ -1,0 +1,49 @@
+:root {
+  color-scheme: dark;
+  /* Pure OLED Black canvas + lighter neutral studio surfaces */
+  --bg-canvas: #000000;
+  --bg-panel: #111113;
+  --bg-surface: #161619;
+  --bg-elevated: #1f1f24;
+  --bg-hover: #29292f;
+
+  /* Crisp hairline borders & top specular edge */
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --edge-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  --rule-slate: #43464f;
+
+  /* Typography hierarchy */
+  --text-primary: #f5f5f7;
+  --text-secondary: #a1a1a8;
+  --text-muted: #71717a;
+
+  /* High-contrast monochrome light accent + semantic status colors */
+  --accent: #f4f4f6;
+  --accent-contrast: #000000;
+  --accent-hover: #ffffff;
+  --accent-muted: rgba(255, 255, 255, 0.09);
+  --accent-border: rgba(255, 255, 255, 0.24);
+
+  --success: #4cc38a;
+  --danger: #e06c6c;
+  --danger-muted: rgba(224, 108, 108, 0.12);
+  --danger-border: rgba(224, 108, 108, 0.34);
+
+  --warning: #dfb05c;
+  --warning-muted: rgba(223, 176, 92, 0.12);
+  --warning-border: rgba(223, 176, 92, 0.34);
+
+  /* Fonts */
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Modern radii & motion */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 20px;
+  --radius-pill: 999px;
+  --sidebar-width: 272px;
+  --transition-fast: 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
