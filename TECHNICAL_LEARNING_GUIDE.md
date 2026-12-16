@@ -920,6 +920,7 @@ flowchart TB
 - **RLS (Row Level Security)**: Database-level policy restricting rows per authenticated user (`auth.uid() = user_id`).
 - **Hallucination Mitigation**: Multi-layer safeguards (retrieval threshold gate, strict prompt, citation verification) preventing invented claims.
 
+
 ### 5. Complete Architecture Summary
 `React SPA (Vercel)` -> `HTTPS + Supabase JWT` -> `FastAPI Container (Docker, >=1 GiB RAM)` -> `PyMuPDF + LangChain + Sentence Transformers (384d)` + `LangGraph + Gemini (gemini-3.8-flash)` -> `Supabase Cloud (Postgres + pgvector HNSW + Private Storage + Auth + RLS)`.
 
