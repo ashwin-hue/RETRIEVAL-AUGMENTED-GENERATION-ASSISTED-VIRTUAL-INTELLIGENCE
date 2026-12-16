@@ -13,7 +13,7 @@ export function getApiBaseUrl(overrideBaseUrl) {
     typeof import.meta !== "undefined" && import.meta.env
       ? import.meta.env.VITE_API_BASE_URL
       : "";
-  const raw = overrideBaseUrl || envUrl || "http://localhost:8000";
+  const raw = overrideBaseUrl || envUrl || "https://ragavibackend.onrender.com";
   return raw.trim().replace(/\/+$/, "");
 }
 
