@@ -62,8 +62,14 @@ class EmbeddingService:
 
                 tok_path = _load_hf_asset(repo_id, "tokenizer.json")
                 tokenizer = Tokenizer.from_file(tok_path)
-                tokenizer.enable_truncation(max_length=settings.embedding_max_seq_length)
-                tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+                # tokenizers 0.x exposes enable_truncation/enable_padding; 1.0+ replaced them
+                # with property setters and compiled defaults (128 tokens unless cleared).
+                if hasattr(tokenizer, "enable_truncation") and hasattr(tokenizer, "enable_padding"):
+                    tokenizer.enable_truncation(max_length=settings.embedding_max_seq_length)
+                    tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+                else:
+                    tokenizer.truncation = None
+                    tokenizer.padding = None
 
                 opts = ort.SessionOptions()
                 opts.intra_op_num_threads = 1
@@ -104,19 +110,41 @@ class EmbeddingService:
 
         return self._session, self._tokenizer, self._input_names
 
+    @staticmethod
+    def _truncate_and_pad(
+        sequences: List[List[int]], max_length: int, pad_value: int = 0
+    ) -> np.ndarray:
+        """Truncate sequences (preserving trailing [SEP]) and right-pad to batch max."""
+        truncated: List[List[int]] = []
+        for seq in sequences:
+            if len(seq) > max_length:
+                truncated.append(
+                    list(seq[: max_length - 1]) + [seq[-1]] if max_length >= 2 else list(seq[:max_length])
+                )
+            else:
+                truncated.append(list(seq))
+        batch_len = max((len(seq) for seq in truncated), default=1)
+        return np.array(
+            [seq + [pad_value] * (batch_len - len(seq)) for seq in truncated],
+            dtype=np.int64,
+        )
+
     def _encode_batch(self, texts: List[str]) -> np.ndarray:
         session, tokenizer, input_names = self._get_runtime()
+        max_len = get_settings().embedding_max_seq_length
         encodings = tokenizer.encode_batch(texts)
 
-        input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
-        attention_mask = np.array([enc.attention_mask for enc in encodings], dtype=np.int64)
+        input_ids = self._truncate_and_pad([enc.ids for enc in encodings], max_len, pad_value=0)
+        attention_mask = self._truncate_and_pad(
+            [enc.attention_mask for enc in encodings], max_len, pad_value=0
+        )
         feeds = {
             "input_ids": input_ids,
             "attention_mask": attention_mask,
         }
         if "token_type_ids" in input_names:
-            feeds["token_type_ids"] = np.array(
-                [enc.type_ids for enc in encodings], dtype=np.int64
+            feeds["token_type_ids"] = self._truncate_and_pad(
+                [enc.type_ids for enc in encodings], max_len, pad_value=0
             )
 
         token_embeddings = session.run(None, feeds)[0]
