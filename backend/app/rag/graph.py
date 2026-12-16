@@ -3,8 +3,6 @@ from typing import Any, Dict, Iterator, List, Literal
 
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 
 from app.core.config import get_settings
@@ -93,6 +91,8 @@ def create_llm():
                 "GROQ_API_KEY is not configured on the server.",
                 status_code=503,
             )
+        from langchain_groq import ChatGroq
+
         return ChatGroq(
             model_name=settings.groq_model,
             groq_api_key=settings.groq_api_key,
@@ -105,6 +105,8 @@ def create_llm():
             "GOOGLE_API_KEY is not configured on the server.",
             status_code=503,
         )
+    from langchain_google_genai import ChatGoogleGenerativeAI
+
     return ChatGoogleGenerativeAI(
         model=settings.gemini_model,
         google_api_key=settings.google_api_key,

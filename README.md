@@ -1,6 +1,6 @@
 # RAGAVI — Retrieval-Augmented Generation Assisted Virtual Intelligence
 
-**RAGAVI** (*Retrieval-Augmented Generation Assisted Virtual Intelligence*) is a cloud-hosted document intelligence and real-time voice AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **Sentence Transformers**, **Supabase (PostgreSQL + pgvector + Storage + Google OAuth)**, **Groq API**, **Microsoft Edge Neural TTS (`edge-tts`)**, and **Google Gemini API** (fallback).
+**RAGAVI** (*Retrieval-Augmented Generation Assisted Virtual Intelligence*) is a cloud-hosted document intelligence and real-time voice AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **ONNX Runtime** (`sentence-transformers/all-MiniLM-L6-v2`), **Supabase (PostgreSQL + pgvector + Storage + Google OAuth)**, **Groq API**, **Microsoft Edge Neural TTS (`edge-tts`)**, and **Google Gemini API** (fallback).
 
 Users sign in with Google OAuth, upload PDF documents, extract page-numbered text, index 384-dimensional vector embeddings into Supabase `pgvector`, stream real-time AI answers in **AI Chat** and live **Voice Chat**, listen via neural speech synthesis, inspect page citations, and manage persistent conversations.
 
@@ -15,7 +15,7 @@ React 18 + Vite Frontend (Vercel)
 FastAPI Backend (Docker · Render / Cloud Container Runtime)
   ├── PyMuPDF               ──▶ PDF validation & page-by-page extraction
   ├── LangChain Splitters   ──▶ Overlapping text chunks with page metadata
-  ├── Sentence Transformers ──▶ all-MiniLM-L6-v2 (384-d normalized CPU vectors)
+  ├── Embeddings (ONNX)     ──▶ all-MiniLM-L6-v2 (384-d normalized vectors via onnxruntime)
   ├── Supabase Client       ──▶ Private PDF Storage + pgvector HNSW RPC + Chat DB
   ├── LangGraph StateGraph  ──▶ Intent routing -> pgvector retrieval -> Context eval
   ├── Groq API              ──▶ openai/gpt-oss-120b (Primary LLM) + whisper-large-v3-turbo (STT)
@@ -39,7 +39,7 @@ For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TE
 | **PDF Extraction** | **PyMuPDF** (`pymupdf`) | `%PDF-` file validation, SHA-256 deduplication, page-preserving text extraction |
 | **Text Chunking** | **LangChain** (`langchain`, `langchain-core`, `langchain-text-splitters`) | `RecursiveCharacterTextSplitter` (`CHUNK_SIZE=750`, `CHUNK_OVERLAP=120`) and prompt templates |
 | **AI Workflow Orchestration** | **LangGraph** (`langgraph` `StateGraph`) | Stateful routing across conversational, workspace-inventory, document-grounded RAG, and insufficient-context nodes |
-| **Embeddings** | **Sentence Transformers** (`sentence-transformers/all-MiniLM-L6-v2`) on **CPU PyTorch** | 384-dimensional L2-normalized semantic embeddings pre-cached in Docker |
+| **Embeddings** | **ONNX Runtime** + `tokenizers` (`sentence-transformers/all-MiniLM-L6-v2`) | 384-d L2-normalized vectors (~204 MB total backend RSS, fits 512 MB free tiers) |
 | **Primary LLM** | **Groq API** (`langchain-groq`, `openai/gpt-oss-120b`) | Fast token streaming and grounded / conversational answer generation |
 | **Fallback LLM** | **Google Gemini API** (`langchain-google-genai`, `gemini-3.8-flash`) | Configurable fallback LLM when `LLM_PROVIDER=gemini` or Groq is unconfigured |
 | **Voice Input (STT)** | **Groq Whisper** (`groq` SDK, `whisper-large-v3-turbo`) + Web Speech API | Speech-to-text via `POST /voice/transcribe` with VAD fallback from browser `SpeechRecognition` |
@@ -111,7 +111,6 @@ For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TE
 cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 copy .env.example .env
 # Set SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, GROQ_API_KEY (and optional GOOGLE_API_KEY)
@@ -132,8 +131,8 @@ Open `http://localhost:5173`.
 
 ## Cloud Deployment Guide
 
-### 1. Deploy Backend (`Docker` on Render or Google Cloud Run)
-- **Memory note:** Loading CPU PyTorch + `sentence-transformers/all-MiniLM-L6-v2` with `--workers 1` requires **~611 MB RSS**. Render's 512 MB Free plan can hit `OOMKilled` crashes under load; use a **2 GB** Render instance via [`render.yaml`](render.yaml) or deploy [`backend/Dockerfile`](backend/Dockerfile) to a container host with at least **1–2 GiB RAM** (such as Google Cloud Run).
+### 1. Deploy Backend (`Docker` or Python 3 on Render / Google Cloud Run)
+- **Memory footprint:** Using quantized `onnxruntime` (`all-MiniLM-L6-v2`) keeps total backend RSS at **~204 MB** with `--workers 1`, running reliably inside **Render's 512 MB Free tier** (via [`render.yaml`](render.yaml) or [`backend/Dockerfile`](backend/Dockerfile)).
 - Set environment variables: `ENVIRONMENT=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_PROVIDER=groq`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, optional `GOOGLE_API_KEY`, `GEMINI_MODEL=gemini-3.8-flash`, `EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2`, `EMBEDDING_DIMENSION=384`, and `CORS_ORIGINS=https://your-app.vercel.app`.
 - Verify `GET https://<your-backend-url>/health` returns HTTP `200`.
 

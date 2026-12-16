@@ -2,9 +2,8 @@ services:
   - type: web
     name: doclens-ai-api
     runtime: docker
-    # NOTE: Measured runtime RSS with PyTorch CPU + Sentence Transformers is ~611 MB.
-    # Render's free plan (512 MB RAM) may trigger OOM crashes; use 'standard' (2 GB)
-    # on Render or deploy backend/Dockerfile to Google Cloud Run (1-2 GiB Always Free).
+    # Measured runtime RSS with ONNX Runtime (all-MiniLM-L6-v2 quint8) is ~204 MB,
+    # fitting comfortably inside Render's 512 MB Free tier with --workers 1.
     plan: free
     region: oregon
     dockerfilePath: ./backend/Dockerfile

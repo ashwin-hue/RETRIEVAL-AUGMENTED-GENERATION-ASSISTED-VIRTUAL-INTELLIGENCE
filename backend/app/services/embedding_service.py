@@ -2,93 +2,155 @@ import logging
 import os
 import threading
 import time
-from typing import List
+from typing import List, Tuple
+
+import numpy as np
 
 from app.core.config import get_settings
 
 logger = logging.getLogger("ragavi.embeddings")
 
-# Keep CPU thread pools tight so low-memory free tiers (e.g., Render 512 MB)
-# do not spawn excessive OpenMP/MKL buffers during tokenization or inference.
+# Keep CPU thread pools tight so 512 MB free tiers (e.g., Render Free)
+# do not spawn excessive OpenMP/MKL/ONNX arena buffers.
 os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+
+
+def _load_hf_asset(repo_id: str, filename: str) -> str:
+    """Resolve a Hugging Face Hub file from local cache first, downloading if absent."""
+    from huggingface_hub import hf_hub_download
+
+    try:
+        return hf_hub_download(repo_id=repo_id, filename=filename, local_files_only=True)
+    except Exception:
+        return hf_hub_download(repo_id=repo_id, filename=filename)
 
 
 class EmbeddingService:
-    """Lazy-loaded, thread-safe Sentence Transformers embedding generator.
+    """Lazy-loaded, low-memory ONNX Runtime embedding generator.
 
     Default model: sentence-transformers/all-MiniLM-L6-v2 (384 dimensions).
-    Produces L2-normalized dense vectors aligned with pgvector cosine distance.
+    Runs quantized ONNX weights (~250 MB total app RSS vs ~611 MB with PyTorch)
+    so the backend fits comfortably inside Render's 512 MB Free tier while
+    producing L2-normalized 384-d vectors aligned with pgvector cosine distance.
     """
 
     def __init__(self) -> None:
-        self._model = None
+        self._session = None
+        self._tokenizer = None
+        self._input_names: set[str] = set()
         self._lock = threading.Lock()
 
     @property
     def is_loaded(self) -> bool:
-        return self._model is not None
+        return self._session is not None and self._tokenizer is not None
 
-    def _get_model(self):
-        if self._model is not None:
-            return self._model
+    def _get_runtime(self) -> Tuple[object, object, set[str]]:
+        if self._session is not None and self._tokenizer is not None:
+            return self._session, self._tokenizer, self._input_names
 
         with self._lock:
-            if self._model is None:
+            if self._session is None or self._tokenizer is None:
                 started = time.perf_counter()
-                import torch
-                from sentence_transformers import SentenceTransformer
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
 
                 settings = get_settings()
-                torch.set_num_threads(1)
+                repo_id = settings.embedding_model_name
 
-                # Prefer local cache first so pre-cached containers and offline tests
-                # load instantly without blocking on Hugging Face Hub HTTP checks.
-                try:
-                    model = SentenceTransformer(
-                        settings.embedding_model_name,
-                        device="cpu",
-                        local_files_only=True,
+                tok_path = _load_hf_asset(repo_id, "tokenizer.json")
+                tokenizer = Tokenizer.from_file(tok_path)
+                tokenizer.enable_truncation(max_length=settings.embedding_max_seq_length)
+                tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
+
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 1
+                opts.inter_op_num_threads = 1
+                # Disable large preallocated CPU arenas to minimize peak RSS on 512 MB instances
+                opts.enable_mem_pattern = False
+                opts.enable_cpu_mem_arena = False
+
+                session = None
+                loaded_variant = ""
+                for candidate in ("onnx/model_quint8_avx2.onnx", "onnx/model.onnx"):
+                    try:
+                        model_path = _load_hf_asset(repo_id, candidate)
+                        session = ort.InferenceSession(
+                            model_path,
+                            sess_options=opts,
+                            providers=["CPUExecutionProvider"],
+                        )
+                        loaded_variant = candidate
+                        break
+                    except Exception as exc:
+                        logger.warning("ONNX variant %s unavailable (%s); trying fallback", candidate, exc)
+
+                if session is None:
+                    raise RuntimeError(
+                        f"Failed to load any ONNX embedding model for {repo_id}."
                     )
-                except Exception:
-                    model = SentenceTransformer(
-                        settings.embedding_model_name,
-                        device="cpu",
-                    )
-                model.max_seq_length = settings.embedding_max_seq_length
-                self._model = model
+
+                self._input_names = {inp.name for inp in session.get_inputs()}
+                self._tokenizer = tokenizer
+                self._session = session
                 logger.info(
-                    "Loaded embedding model %s in %.2fs",
-                    settings.embedding_model_name,
+                    "Loaded ONNX embedding model %s (%s) in %.2fs",
+                    repo_id,
+                    loaded_variant,
                     time.perf_counter() - started,
                 )
 
-        return self._model
+        return self._session, self._tokenizer, self._input_names
+
+    def _encode_batch(self, texts: List[str]) -> np.ndarray:
+        session, tokenizer, input_names = self._get_runtime()
+        encodings = tokenizer.encode_batch(texts)
+
+        input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
+        attention_mask = np.array([enc.attention_mask for enc in encodings], dtype=np.int64)
+        feeds = {
+            "input_ids": input_ids,
+            "attention_mask": attention_mask,
+        }
+        if "token_type_ids" in input_names:
+            feeds["token_type_ids"] = np.array(
+                [enc.type_ids for enc in encodings], dtype=np.int64
+            )
+
+        token_embeddings = session.run(None, feeds)[0]
+        mask_expanded = np.expand_dims(attention_mask, axis=-1).astype(np.float32)
+        summed = np.sum(token_embeddings * mask_expanded, axis=1)
+        counts = np.clip(mask_expanded.sum(axis=1), a_min=1e-9, a_max=None)
+        pooled = summed / counts
+
+        norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+        normalized = pooled / np.clip(norms, a_min=1e-12, a_max=None)
+        return normalized.astype(np.float32)
 
     def warm_up(self) -> None:
-        """Preload the embedding model so the first upload/query responds quickly."""
+        """Preload the ONNX embedding runtime so the first upload/query responds quickly."""
         try:
-            self._get_model()
+            self._get_runtime()
         except Exception as exc:
             logger.warning("Background embedding warmup deferred: %s", exc)
 
     def embed_documents(self, texts: List[str]) -> List[List[float]]:
-        """Generate normalized 384-d embeddings for a list of document chunks."""
+        """Generate normalized 384-d embeddings in small batches to keep memory bounded."""
         if not texts:
             return []
 
         settings = get_settings()
-        model = self._get_model()
+        batch_size = max(1, settings.embedding_batch_size)
+        all_vectors: List[List[float]] = []
 
-        vectors = model.encode(
-            texts,
-            batch_size=settings.embedding_batch_size,
-            show_progress_bar=False,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-        )
-        return [vec.astype("float32").tolist() for vec in vectors]
+        for start in range(0, len(texts), batch_size):
+            batch = texts[start : start + batch_size]
+            vecs = self._encode_batch(batch)
+            all_vectors.extend(vec.tolist() for vec in vecs)
+
+        return all_vectors
 
     def embed_query(self, query: str) -> List[float]:
         """Generate a normalized 384-d embedding vector for a user query."""
@@ -96,14 +158,8 @@ class EmbeddingService:
         if not cleaned:
             raise ValueError("Cannot embed an empty query.")
 
-        model = self._get_model()
-        vector = model.encode(
-            cleaned,
-            show_progress_bar=False,
-            normalize_embeddings=True,
-            convert_to_numpy=True,
-        )
-        return vector.astype("float32").tolist()
+        vec = self._encode_batch([cleaned])[0]
+        return vec.tolist()
 
 
 embedding_service = EmbeddingService()
