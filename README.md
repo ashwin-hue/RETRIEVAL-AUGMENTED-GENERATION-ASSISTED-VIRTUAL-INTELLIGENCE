@@ -1,49 +1,51 @@
 # RAGAVI — Retrieval-Augmented Generation Assisted Virtual Intelligence
 
-**RAGAVI** (*Retrieval-Augmented Generation Assisted Virtual Intelligence*) is a full-stack, cloud-hosted real-time voice and document AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **Sentence Transformers**, **Supabase (PostgreSQL + pgvector + Storage + Auth)**, and the **Google Gemini API**.
+**RAGAVI** (*Retrieval-Augmented Generation Assisted Virtual Intelligence*) is a cloud-hosted document intelligence and real-time voice AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **Sentence Transformers**, **Supabase (PostgreSQL + pgvector + Storage + Google OAuth)**, **Groq API**, **Microsoft Edge Neural TTS (`edge-tts`)**, and **Google Gemini API** (fallback).
 
-Users can sign in with Google OAuth, upload PDF documents, extract page-numbered text, index 384-dimensional vector embeddings into Supabase `pgvector`, stream real-time answers in both text and **Voice Chat (`VC`)** mode, inspect exact source citations with page numbers and similarity scores, and continue persistent conversations.
+Users sign in with Google OAuth, upload PDF documents, extract page-numbered text, index 384-dimensional vector embeddings into Supabase `pgvector`, stream real-time AI answers in **AI Chat** and live **Voice Chat**, listen via neural speech synthesis, inspect page citations, and manage persistent conversations.
 
 ---
 
 ## Architecture Summary
 
 ```
-React + Vite Frontend (Vercel)
-        │  HTTPS REST + Supabase Auth Bearer JWT
+React 18 + Vite Frontend (Vercel)
+        │  HTTPS REST + SSE + Supabase Auth Bearer JWT
         ▼
-FastAPI Backend (Render Free Tier Docker)
-  ├── PyMuPDF               ──▶ PDF validation & page-preserving extraction
+FastAPI Backend (Docker · Render / Cloud Container Runtime)
+  ├── PyMuPDF               ──▶ PDF validation & page-by-page extraction
   ├── LangChain Splitters   ──▶ Overlapping text chunks with page metadata
-  ├── Sentence Transformers ──▶ all-MiniLM-L6-v2 (384-d L2-normalized vectors)
-  ├── Supabase Client       ──▶ Private PDF Storage + pgvector HNSW RPC + Chat history
-  └── LangGraph StateGraph  ──▶ retrieve_context -> evaluate_context -> Gemini / refusal
+  ├── Sentence Transformers ──▶ all-MiniLM-L6-v2 (384-d normalized CPU vectors)
+  ├── Supabase Client       ──▶ Private PDF Storage + pgvector HNSW RPC + Chat DB
+  ├── LangGraph StateGraph  ──▶ Intent routing -> pgvector retrieval -> Context eval
+  ├── Groq API              ──▶ openai/gpt-oss-120b (Primary LLM) + whisper-large-v3-turbo (STT)
+  ├── Google Gemini API     ──▶ gemini-3.8-flash (Fallback LLM)
+  └── Edge Neural TTS       ──▶ edge-tts en-US-EmmaNeural (audio/mpeg voice output)
 ```
 
-For detailed Mermaid diagrams of every pipeline, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
-For a deep beginner-to-interview study reference, see [`TECHNICAL_LEARNING_GUIDE.md`](TECHNICAL_LEARNING_GUIDE.md).
+For pipeline diagrams, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
+For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TECHNICAL_LEARNING_GUIDE.md).
 
 ---
 
-## Technology Stack & Hosting Trade-offs (Measured & Verified)
+## Tech Stack Used in This Project
 
-During local profiling (`psutil` RSS measurement on Python 3.12 with CPU-only PyTorch `2.15.0+cpu`), we measured the actual backend memory footprint:
-- Python baseline: **17.3 MB**
-- FastAPI + LangGraph + LangChain + PyMuPDF imports: **167.0 MB**
-- Importing `torch` + `transformers` + `sentence-transformers`: **499.7 MB**
-- Loading `sentence-transformers/all-MiniLM-L6-v2` (384-d) & running `.encode()`: **611.3 MB RSS**
-
-Because `sentence-transformers` + PyTorch requires **~612 MB RSS** even with a single worker (`--workers 1`), **512 MB free tiers (such as Render Free Tier)** face Out-Of-Memory (`OOMKilled`) crashes unless memory is increased. Below is the verified platform trade-off matrix:
-
-| Layer | Recommended Service | RAM / Limits | Credit Card / Cost | Key Caveats |
-| --- | --- | --- | --- | --- |
-| **Frontend** | **Vercel** (Hobby) | 100 GB bandwidth/mo | Free, **no credit card** | Personal / non-commercial projects only on Hobby plan. |
-| **Database, Vector Store, Storage & Auth** | **Supabase** (Free) | 500 MB DB (`pgvector`), 1 GB Storage | Free, **no credit card** | Pauses after **7 days** of zero DB activity (optional keep-alive workflow included in `.github/workflows/supabase-keepalive.yml`). |
-| **Backend (Recommended Free Tier with ≥1 GiB RAM)** | **Google Cloud Run** | Up to **2 GiB RAM** inside Always Free allowance (180k vCPU-s, 360k GiB-s, 2M reqs/mo) | **$0 within Always Free quota**, **requires credit/debit card** for billing verification | Scales to zero when idle; container cold start ~5–12s with pre-cached model in `backend/Dockerfile`. |
-| **Backend (No-Card PaaS Alternative)** | **Render** (`render.yaml` included) | Free tier = **512 MB RAM** (OOM risk with PyTorch); Standard = **2 GB RAM** | Free tier has no card (**insufficient RAM** for PyTorch + SentenceTransformers); 2 GB tier is paid ($25/mo) | Free services spin down after **15 min** inactivity (30–50s cold start) and have no persistent local disk. |
-| **Backend (ML Docker Alternative)** | **Hugging Face Spaces** (`cpu-basic`) | **16 GB RAM**, 2 vCPU, port `7860` | Free compute (`cpu-basic`), though Docker SDK creation may require HF **PRO** ($9/mo) depending on account | Sleeps after **48 hours** of inactivity. |
-| **Embeddings** | `sentence-transformers/all-MiniLM-L6-v2` | **384 dimensions**, ~90 MB weights | Open-source (Apache 2.0), runs locally on CPU | Pre-cached inside `backend/Dockerfile` so cold starts do not re-download from Hugging Face Hub. |
-| **LLM** | Google Gemini API (`gemini-3.8-flash`) | Per-project RPM/TPM/RPD quotas | Free tier via Google AI Studio (**no credit card**) | Legacy `gemini-2.5-flash` was retired/routed to `gemini-3.5-flash-lite` in 2026. Free-tier prompts may be reviewed by Google. |
+| Layer | Technology | Role in RAGAVI |
+| --- | --- | --- |
+| **Frontend UI** | **React 18**, **Vite 6**, **JavaScript**, **CSS** | Single-page workspace (`Overview`, `Documents`, `AI Chat`, `Voice Chat`, `Profile`) |
+| **Frontend Libraries & Effects** | `@supabase/supabase-js`, `lucide-react`, `matter-js`, WebAudio `AudioContext` / `AnalyserNode`, `MediaRecorder`, Web Speech API | Google OAuth client, icons, interactive folder physics, WebGL2 backdrops (`Heatwave`, `Ferrofluid`), custom navigation/drawer surfaces (`OptionWheel`, `FolderFloat`, `Shredder`, `GlassSurface`), real-time voice audio capture & playback |
+| **Frontend Hosting** | **Vercel** (`frontend/vercel.json`) | Static Vite SPA hosting with SPA rewrites and security headers |
+| **Backend Framework** | **Python 3.12**, **FastAPI**, **Uvicorn** (`--workers 1`), **Pydantic v2** | Async/sync REST API, SSE streaming, schema validation, CORS, and JWT enforcement |
+| **PDF Extraction** | **PyMuPDF** (`pymupdf`) | `%PDF-` file validation, SHA-256 deduplication, page-preserving text extraction |
+| **Text Chunking** | **LangChain** (`langchain`, `langchain-core`, `langchain-text-splitters`) | `RecursiveCharacterTextSplitter` (`CHUNK_SIZE=750`, `CHUNK_OVERLAP=120`) and prompt templates |
+| **AI Workflow Orchestration** | **LangGraph** (`langgraph` `StateGraph`) | Stateful routing across conversational, workspace-inventory, document-grounded RAG, and insufficient-context nodes |
+| **Embeddings** | **Sentence Transformers** (`sentence-transformers/all-MiniLM-L6-v2`) on **CPU PyTorch** | 384-dimensional L2-normalized semantic embeddings pre-cached in Docker |
+| **Primary LLM** | **Groq API** (`langchain-groq`, `openai/gpt-oss-120b`) | Fast token streaming and grounded / conversational answer generation |
+| **Fallback LLM** | **Google Gemini API** (`langchain-google-genai`, `gemini-3.8-flash`) | Configurable fallback LLM when `LLM_PROVIDER=gemini` or Groq is unconfigured |
+| **Voice Input (STT)** | **Groq Whisper** (`groq` SDK, `whisper-large-v3-turbo`) + Web Speech API | Speech-to-text via `POST /voice/transcribe` with VAD fallback from browser `SpeechRecognition` |
+| **Voice Output (TTS)** | **Microsoft Edge Neural TTS** (`edge-tts`, `en-US-EmmaNeural`) + Web `SpeechSynthesis` | Neural `audio/mpeg` speech via `POST /voice/speak` for Voice Chat and Chat speaker playback |
+| **Database, Vector Store, Auth & Storage** | **Supabase** (PostgreSQL + `pgvector`, Storage, Auth, RLS) | `documents`, `document_chunks` (`vector(384)` + HNSW index), `conversations`, `messages`, `match_document_chunks` RPC, private `documents` bucket, and Google OAuth 2.0 JWTs |
+| **Backend Container & Automation** | **Docker** (`backend/Dockerfile`), **Render** (`render.yaml`), **GitHub Actions** | Single-worker slim Python 3.12 container and optional Supabase keep-alive cron workflow |
 
 ---
 
@@ -51,57 +53,58 @@ Because `sentence-transformers` + PyTorch requires **~612 MB RSS** even with a s
 
 ```
 .
-├── ARCHITECTURE.md                  # System, ingestion, RAG, and deployment diagrams
-├── TECHNICAL_LEARNING_GUIDE.md      # Complete technical & interview preparation guide
-├── render.yaml                      # Render Docker blueprint for FastAPI backend
-├── supabase/migrations/
-│   ├── 001_initial_schema.sql       # pgvector, 4 tables, HNSW index, RLS, private bucket
-│   └── 002_match_document_chunks.sql# Cosine similarity RPC function match_document_chunks
-├── sample_docs/
-│   ├── generate_samples.py          # PyMuPDF script generating sample PDFs
-│   ├── company_remote_work_policy.pdf
-│   └── cloud_rag_architecture_notes.pdf
+├── .github/workflows/
+│   └── supabase-keepalive.yml          # Optional 4-day ping preventing Supabase Free Tier pause
+├── .gitignore
+├── ARCHITECTURE.md                     # Architecture & workflow diagrams
+├── README.md
+├── TECHNICAL_LEARNING_GUIDE.md         # In-depth technical reference guide
+├── render.yaml                         # Render Docker blueprint
+├── supabase/
+│   ├── setup_all.sql                   # Combined database + pgvector + RLS + storage setup script
+│   └── migrations/
+│       ├── 001_initial_schema.sql      # pgvector, 4 tables, HNSW index, RLS, private bucket
+│       └── 002_match_document_chunks.sql # Cosine similarity RPC function
 ├── backend/
-│   ├── Dockerfile                   # Slim CPU-PyTorch container with pre-cached model
-│   ├── requirements.txt
 │   ├── .env.example
-│   ├── app/
-│   │   ├── main.py                  # FastAPI entry point + CORS
-│   │   ├── core/                    # Config, Supabase Auth JWT verification, client factory
-│   │   ├── schemas/                 # Pydantic request/response models
-│   │   ├── services/                # PDF extraction, chunking, embeddings, storage, pgvector
-│   │   ├── rag/                     # LangGraph StateGraph, grounded prompts, Gemini integration
-│   │   └── api/                     # REST endpoints (/health, /documents, /chat, /conversations)
-│   ├── scripts/verify_live.py       # End-to-end live deployment smoke tester
-│   └── tests/                       # Pytest test suite (16+ test cases)
+│   ├── Dockerfile                      # Python 3.12 slim + CPU PyTorch + pre-cached MiniLM model
+│   ├── requirements.txt
+│   └── app/
+│       ├── main.py                     # FastAPI entry point, CORS, lifespan warmup, PostgREST handlers
+│       ├── core/                       # Settings, Supabase Auth JWT verification, Supabase clients
+│       ├── schemas/                    # Pydantic models for health, documents, chat, voice
+│       ├── services/                   # PDF extraction, chunking, embeddings, storage, pgvector retriever
+│       ├── rag/                        # LangGraph StateGraph, prompts, Groq/Gemini LLM factory
+│       └── api/                        # Routes for health, auth, documents, chat, and voice
 └── frontend/
-    ├── vercel.json                  # Vercel SPA rewrite + security headers
     ├── .env.example
+    ├── index.html
+    ├── package.json
+    ├── package-lock.json
+    ├── vercel.json                     # Vercel SPA rewrite & HTTP security headers
+    ├── vite.config.js
     └── src/
-        ├── api/                     # Supabase Auth client & FastAPI REST wrapper
-        ├── components/              # Auth, Sidebar, Dashboard, Documents, Chat, Citations
-        ├── styles/                  # CSS design tokens & responsive dark theme
-        └── tests/apiClient.test.js  # Frontend network failure & API error tests
+        ├── App.jsx
+        ├── main.jsx
+        ├── api/                        # FastAPI HTTP/SSE/audio client & Supabase Auth client
+        ├── assets/                     # Sign-in hero artwork
+        ├── components/                 # Auth, Dashboard, Documents, AI Chat, Voice Chat, Profile, Status pages
+        ├── styles/                     # Design tokens, global CSS, and component layout styles
+        └── utils/                      # Routing, plain-text formatting, voice segmentation & neural speech player
 ```
 
 ---
 
 ## Local Development Setup
 
-### 1. Configure Supabase Cloud Project (`mdzecfnugqdriukzmsnp`)
-1. Open your Supabase project (`https://mdzecfnugqdriukzmsnp.supabase.co`) and **run the automated database migration script** (no manual SQL copying needed):
-   ```powershell
-   $env:SUPABASE_ACCESS_TOKEN="sbp_your_personal_access_token"
-   .\backend\.venv\Scripts\python.exe backend/scripts/apply_migrations.py --project-ref mdzecfnugqdriukzmsnp
-   ```
-   *(Alternatively, paste [`supabase/setup_all.sql`](supabase/setup_all.sql) directly into the Supabase Dashboard **SQL Editor**.)*
-2. Enable **Google OAuth** under **Authentication -> Providers -> Google**:
-   - In Google Cloud Console -> Credentials -> OAuth 2.0 Client ID, add Authorized Redirect URI:
-     `https://mdzecfnugqdriukzmsnp.supabase.co/auth/v1/callback`
-   - Paste your Google Client ID and Client Secret into Supabase **Google Provider** settings.
-   - Under **Authentication -> URL Configuration**, set **Site URL** (e.g., `http://localhost:5173` locally or `https://your-app.vercel.app` in production) and add both local and Vercel URLs to **Redirect URLs**.
-3. Copy your **Project URL** (`https://mdzecfnugqdriukzmsnp.supabase.co`) and **anon public key** from **Project Settings -> API**.
-4. Obtain a **Gemini API Key** from [Google AI Studio](https://aistudio.google.com/apikey).
+### 1. Configure Supabase (`PostgreSQL + pgvector + Storage + Google OAuth`)
+1. Open your Supabase Dashboard **SQL Editor** and run [`supabase/setup_all.sql`](supabase/setup_all.sql) (or run `001_initial_schema.sql` then `002_match_document_chunks.sql` in order).
+2. Enable **Google** under **Authentication -> Providers -> Google**:
+   - Add your Supabase callback URL (`https://<your-project-ref>.supabase.co/auth/v1/callback`) as an Authorized Redirect URI in Google Cloud Console.
+   - Copy your Google Client ID and Client Secret into Supabase.
+   - Under **Authentication -> URL Configuration**, set **Site URL** (e.g., `http://localhost:5173` or your Vercel URL) and add both local and production URLs to **Redirect URLs**.
+3. Copy your **Project URL** and **anon key** from **Project Settings -> API**.
+4. Create a **Groq API Key** in [GroqCloud Console](https://console.groq.com/keys) (and optionally a **Gemini API Key** in [Google AI Studio](https://aistudio.google.com/apikey) for fallback).
 
 ### 2. Run the FastAPI Backend
 ```powershell
@@ -111,7 +114,7 @@ python -m venv .venv
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install -r requirements.txt
 copy .env.example .env
-# Fill in SUPABASE_URL, SUPABASE_ANON_KEY, GOOGLE_API_KEY inside backend/.env
+# Set SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY, GROQ_API_KEY (and optional GOOGLE_API_KEY)
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -120,76 +123,27 @@ uvicorn app.main:app --reload --port 8000
 cd frontend
 npm install
 copy .env.example .env
-# Fill in VITE_API_BASE_URL=http://localhost:8000, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
+# Set VITE_API_BASE_URL=http://localhost:8000, VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY
 npm run dev
 ```
 Open `http://localhost:5173`.
 
 ---
 
-## Running Automated Tests
+## Cloud Deployment Guide
 
-### Backend (`pytest`)
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -m pytest -v
-```
+### 1. Deploy Backend (`Docker` on Render or Google Cloud Run)
+- **Memory note:** Loading CPU PyTorch + `sentence-transformers/all-MiniLM-L6-v2` with `--workers 1` requires **~611 MB RSS**. Render's 512 MB Free plan can hit `OOMKilled` crashes under load; use a **2 GB** Render instance via [`render.yaml`](render.yaml) or deploy [`backend/Dockerfile`](backend/Dockerfile) to a container host with at least **1–2 GiB RAM** (such as Google Cloud Run).
+- Set environment variables: `ENVIRONMENT=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_PROVIDER=groq`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, optional `GOOGLE_API_KEY`, `GEMINI_MODEL=gemini-3.8-flash`, `EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2`, `EMBEDDING_DIMENSION=384`, and `CORS_ORIGINS=https://your-app.vercel.app`.
+- Verify `GET https://<your-backend-url>/health` returns HTTP `200`.
 
-### Frontend (`node --test` + Vite build)
-```powershell
-cd frontend
-npm test
-npm run build
-```
-
----
-
-## Cloud Deployment Guide (Free Tier)
-
-### Step A: Push Code to GitHub
-Create a new GitHub repository and push this project (ensure `.env` files are never committed; `.gitignore` excludes them).
-
-### Step B: Deploy Backend (Google Cloud Run — Recommended for ≥1 GiB RAM, or Render)
-
-#### Option 1: Google Cloud Run (2 GiB RAM Always Free Quota — Requires Billing Card, $0 Within Quota)
-```powershell
-cd backend
-gcloud run deploy ragavi-api `
-  --source . `
-  --region us-central1 `
-  --allow-unauthenticated `
-  --memory 1Gi `
-  --cpu 1 `
-  --max-instances 2 `
-  --set-env-vars "ENVIRONMENT=production,GEMINI_MODEL=gemini-3.8-flash,EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2,EMBEDDING_DIMENSION=384,SUPABASE_URL=...,SUPABASE_ANON_KEY=...,GOOGLE_API_KEY=...,CORS_ORIGINS=https://your-vercel-app.vercel.app"
-```
-
-#### Option 2: Render (`render.yaml` included)
-1. Log in to [render.com](https://render.com) and click **New -> Blueprint** pointing to your GitHub repo (`render.yaml`).
-2. Render builds `backend/Dockerfile` with CPU PyTorch and pre-caches `sentence-transformers/all-MiniLM-L6-v2`.
-3. Configure secrets in Render Dashboard (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `GOOGLE_API_KEY`, `CORS_ORIGINS`).
-4. **Important:** Render Free Tier provides 512 MB RAM, whereas Sentence Transformers + PyTorch uses ~611 MB RSS. Select a 2 GB RAM tier on Render (paid) for reliable production stability, or use Google Cloud Run (`--memory 1Gi` or `2Gi`).
-5. Verify `GET https://<your-backend-url>/health` returns HTTP `200`.
-
-### Step C: Deploy Frontend to Vercel (Hobby Free Tier)
-1. Log in to [vercel.com](https://vercel.com) and import the GitHub repository.
-2. Set **Root Directory** to `frontend` (Framework Preset: `Vite`).
-3. Add environment variables in Vercel Project Settings:
-   - `VITE_API_BASE_URL` = `https://your-backend.onrender.com`
-   - `VITE_SUPABASE_URL` = `https://your-project-ref.supabase.co`
-   - `VITE_SUPABASE_ANON_KEY` = `your-supabase-anon-key`
-4. Deploy, then add your live Vercel URL to `CORS_ORIGINS` on Render and to **Supabase -> Authentication -> URL Configuration -> Redirect URLs**.
-
-### Step D: Verify Live Deployment
-Run the included verification script against your live URLs:
-```powershell
-python backend/scripts/verify_live.py `
-  --api-url https://your-backend.onrender.com `
-  --supabase-url https://your-project-ref.supabase.co `
-  --supabase-anon-key YOUR_ANON_KEY `
-  --email your-test-user@example.com `
-  --password YourTestPassword123!
-```
+### 2. Deploy Frontend (`Vercel`)
+1. Import the GitHub repository in [vercel.com](https://vercel.com) with **Root Directory** set to `frontend` (Framework Preset: `Vite`).
+2. Add environment variables in Vercel:
+   - `VITE_API_BASE_URL` = `https://<your-backend-url>`
+   - `VITE_SUPABASE_URL` = `https://<your-project-ref>.supabase.co`
+   - `VITE_SUPABASE_ANON_KEY` = your Supabase anon key
+3. Redeploy and ensure your live Vercel URL is listed in backend `CORS_ORIGINS` and Supabase **Authentication -> URL Configuration -> Redirect URLs**.
 
 ---
 
@@ -197,15 +151,17 @@ python backend/scripts/verify_live.py `
 
 | Method | Endpoint | Auth | Description |
 | --- | --- | --- | --- |
-| `GET` | `/health` | Public | Health check, model config, and Supabase connectivity |
+| `GET` | `/health` | Public | Health check, active LLM/embedding config, and Supabase connectivity |
 | `GET` | `/auth/me` | Bearer JWT | Returns authenticated Supabase user info |
-| `DELETE` | `/auth/profile` | Bearer JWT | Deletes user documents, Storage PDFs, vectors, chats, and profile |
-| `POST` | `/documents/upload` | Bearer JWT | Validates, extracts, chunks, embeds, and stores PDF |
+| `DELETE` | `/auth/profile` | Bearer JWT | Deletes user documents, Storage PDFs, vector chunks, chats, and profile |
+| `POST` | `/documents/upload` | Bearer JWT | Validates, extracts, chunks, embeds, and stores a PDF |
 | `GET` | `/documents` | Bearer JWT | Lists documents owned by the authenticated user |
 | `GET` | `/documents/{document_id}` | Bearer JWT | Fetches single document metadata (enforces ownership) |
-| `DELETE` | `/documents/{document_id}` | Bearer JWT | Deletes PDF from Storage and cascades chunks in DB |
-| `POST` | `/chat/query` | Bearer JWT | Runs LangGraph RAGAVI workflow and persists conversation turns |
-| `POST` | `/chat/stream` | Bearer JWT | Streams real-time status events, Gemini tokens, and final citations via SSE |
-| `GET` | `/conversations` | Bearer JWT | Lists recent conversations for the user |
+| `DELETE` | `/documents/{document_id}` | Bearer JWT | Deletes PDF from Storage and cascades chunks in PostgreSQL |
+| `POST` | `/chat/query` | Bearer JWT | Runs the LangGraph RAGAVI pipeline and persists conversation turns |
+| `POST` | `/chat/stream` | Bearer JWT | Streams status stages, LLM tokens, and final citations over SSE |
+| `GET` | `/conversations` | Bearer JWT | Lists recent conversations for the authenticated user |
 | `GET` | `/conversations/{conversation_id}/messages` | Bearer JWT | Fetches ordered message history and citations |
-| `DELETE` | `/conversations/{conversation_id}` | Bearer JWT | Deletes conversation and its messages |
+| `DELETE` | `/conversations/{conversation_id}` | Bearer JWT | Deletes a conversation and its messages |
+| `POST` | `/voice/transcribe` | Bearer JWT | Transcribes recorded audio clips using Groq `whisper-large-v3-turbo` |
+| `POST` | `/voice/speak` | Bearer JWT | Synthesizes speech audio (`audio/mpeg`) using `edge-tts` (`en-US-EmmaNeural`) |
