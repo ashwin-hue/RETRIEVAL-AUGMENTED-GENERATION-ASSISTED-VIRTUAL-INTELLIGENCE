@@ -32,6 +32,7 @@ import {
 export const VoiceChatView = forwardRef(function VoiceChatView(
   {
     drawerOpen = false,
+    isCompactScreen = false,
     audioBridgeRef,
     messages,
     loadingMessages = false,
@@ -1010,13 +1011,13 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
 
   return (
     <div className="chat-main-column">
-      {/* Floating Audio Controls Sidebar on the Right */}
+      {/* Floating Audio Controls Sidebar (Desktop) / Bottom Dock (Mobile & Tablet) */}
       <aside
-        className={`vc-right-rail ${drawerOpen ? "shifted-left" : ""}`}
+        className={`vc-right-rail ${drawerOpen ? "shifted-left" : ""} ${isCompactScreen ? "compact" : ""}`}
         aria-label="Voice controls"
       >
         <GlassSurface
-          width={56}
+          width={isCompactScreen ? "fit-content" : 56}
           height="auto"
           borderRadius={999}
           distortionScale={-140}

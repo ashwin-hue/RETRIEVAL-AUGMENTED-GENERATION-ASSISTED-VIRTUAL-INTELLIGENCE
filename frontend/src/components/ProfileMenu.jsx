@@ -5,6 +5,7 @@ export function ProfileMenu({
   healthState,
   open = false,
   shiftedLeft = false,
+  inline = false,
   onToggle,
 }) {
   const displayEmail = userEmail || "Google account";
@@ -17,7 +18,13 @@ export function ProfileMenu({
         : "offline";
 
   return (
-    <div className={`floating-profile-anchor ${shiftedLeft ? "shifted-left" : ""}`}>
+    <div
+      className={
+        inline
+          ? "inline-profile-anchor"
+          : `floating-profile-anchor ${shiftedLeft ? "shifted-left" : ""}`
+      }
+    >
       <button
         type="button"
         className={`profile-trigger-btn ${open ? "active" : ""}`}

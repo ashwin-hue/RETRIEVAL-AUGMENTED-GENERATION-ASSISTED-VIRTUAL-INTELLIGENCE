@@ -45,7 +45,7 @@ export function DashboardView({
             Monitor uploaded PDFs and recent assistant sessions.
           </p>
         </div>
-        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+        <div className="page-header-actions">
           <input
             ref={fileInputRef}
             type="file"

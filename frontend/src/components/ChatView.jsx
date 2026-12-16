@@ -151,12 +151,12 @@ export function ChatView({
   return (
     <div className="chat-main-column">
       <header className="chat-header-bar">
-        <div>
-          <h1 className="page-title" style={{ fontSize: 20 }}>
+        <div className="chat-header-title-wrap">
+          <h1 className="page-title">
             {headerTitle}
           </h1>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+        <div className="chat-header-actions">
           <button
             type="button"
             className={`btn ${historyOpen ? "btn-primary" : ""}`}

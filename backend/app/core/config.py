@@ -58,7 +58,7 @@ class Settings(BaseSettings):
 
     # CORS
     cors_origins: str = Field(
-        default="http://localhost:5173,http://127.0.0.1:5173",
+        default="https://projectragavi.netlify.app,http://localhost:5173,http://127.0.0.1:5173",
         alias="CORS_ORIGINS",
     )
 
@@ -76,11 +76,15 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        origins = []
+        origins: List[str] = []
         for raw in self.cors_origins.split(","):
             cleaned = raw.strip().rstrip("/")
-            if cleaned and cleaned != "*":
+            if cleaned and cleaned != "*" and cleaned not in origins:
                 origins.append(cleaned)
+        if self.environment != "test":
+            for prod_origin in ("https://projectragavi.netlify.app",):
+                if prod_origin not in origins:
+                    origins.append(prod_origin)
         return origins
 
     @property

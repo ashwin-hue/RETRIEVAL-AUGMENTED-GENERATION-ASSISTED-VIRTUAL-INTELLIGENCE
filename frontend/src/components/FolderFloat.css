@@ -379,3 +379,33 @@
     animation: none;
   }
 }
+
+@media (max-width: 560px) {
+  .folder-float__front {
+    padding: 14px 16px;
+  }
+
+  .folder-float__add-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .folder-float__label {
+    font-size: 18px;
+  }
+
+  .folder-float__sub {
+    font-size: 13px;
+  }
+
+  .folder-float__item {
+    height: 31px;
+    padding: 0 11px;
+    border-radius: 10px;
+    font-size: 12px;
+  }
+
+  .folder-float__drift {
+    max-width: min(156px, 38vw);
+  }
+}

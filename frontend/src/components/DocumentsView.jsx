@@ -47,11 +47,27 @@ export function DocumentsView({
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const isMobile = viewportWidth < 600;
-  const isTablet = viewportWidth >= 600 && viewportWidth < 960;
-  const folderWidth = isMobile ? 290 : isTablet ? 380 : 480;
-  const folderHeight = isMobile ? 208 : isTablet ? 270 : 338;
-  const folderSpread = isMobile ? 145 : documents.length > 4 ? 300 : 250;
+  const isNarrowMobile = viewportWidth < 480;
+  const isMobile = viewportWidth < 640;
+  const isTablet = viewportWidth >= 640 && viewportWidth < 960;
+  const folderWidth = isNarrowMobile
+    ? Math.max(230, viewportWidth - 64)
+    : isMobile
+      ? 300
+      : isTablet
+        ? 380
+        : 460;
+  const folderHeight = Math.round(folderWidth * 0.71);
+  const folderSpread = isNarrowMobile
+    ? Math.max(96, Math.floor((viewportWidth - 88) / 2))
+    : isMobile
+      ? 148
+      : isTablet
+        ? 210
+        : documents.length > 4
+          ? 290
+          : 245;
+  const extraTopPad = documents.length > 2 ? (isMobile ? 128 : 96) : undefined;
 
   const selectedDoc = documents.find((d) => d.id === selectedDocId) || null;
   const folderItems =
@@ -158,7 +174,7 @@ export function DocumentsView({
       {loading ? (
         <div className="folder-stage-bare">
           <GlassSurface
-            width={320}
+            width="min(320px, 100%)"
             height="auto"
             borderRadius={16}
             distortionScale={-110}
@@ -174,7 +190,10 @@ export function DocumentsView({
           </GlassSurface>
         </div>
       ) : (
-        <div className={`folder-stage-bare ${dragging ? "dragging" : ""}`}>
+        <div
+          className={`folder-stage-bare ${dragging ? "dragging" : ""}`}
+          style={extraTopPad ? { paddingTop: extraTopPad } : undefined}
+        >
           <FolderFloat
             items={folderItems}
             label="Documents"
@@ -224,7 +243,9 @@ export function DocumentsView({
               ? "Extracting text and indexing PDF..."
               : dragging
                 ? "Release to upload and index PDF"
-                : "Click + to upload · Drag a popped document into the dustbin to delete"}
+                : isMobile
+                  ? "Tap folder to open · + to upload · Drag a PDF to dustbin"
+                  : "Click + to upload · Drag a popped document into the dustbin to delete"}
           </div>
         </div>
       )}

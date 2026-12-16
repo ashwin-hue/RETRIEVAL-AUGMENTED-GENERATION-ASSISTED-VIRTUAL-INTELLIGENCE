@@ -34,9 +34,11 @@ export default function App() {
   );
 
   const [activeTab, setActiveTab] = useState(() => routeInfo.tab || "dashboard");
-  const [isCompactScreen, setIsCompactScreen] = useState(() =>
-    typeof window !== "undefined" ? window.innerWidth <= 900 : false
+  const [viewportWidth, setViewportWidth] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth : 1280
   );
+  const isCompactScreen = viewportWidth <= 900;
+  const isMediumDesktop = viewportWidth > 900 && viewportWidth <= 1160;
 
   const [documents, setDocuments] = useState([]);
   const [docsLoading, setDocsLoading] = useState(false);
@@ -62,7 +64,7 @@ export default function App() {
   const accessToken = session?.access_token || null;
 
   useEffect(() => {
-    const onResize = () => setIsCompactScreen(window.innerWidth <= 900);
+    const onResize = () => setViewportWidth(window.innerWidth);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
@@ -568,44 +570,74 @@ export default function App() {
         </div>
       )}
 
-      <ProfileMenu
-        userEmail={session.user?.email}
-        healthState={healthState}
-        open={profileOpen}
-        shiftedLeft={rightDrawerOpen}
-        onToggle={handleToggleProfile}
-      />
+      {!isCompactScreen ? (
+        <ProfileMenu
+          userEmail={session.user?.email}
+          healthState={healthState}
+          open={profileOpen}
+          shiftedLeft={rightDrawerOpen}
+          onToggle={handleToggleProfile}
+        />
+      ) : null}
 
       <div className="workspace-stage">
-        <nav className="wheel-nav-rail" aria-label="Workspace navigation">
-          <div className="wheel-nav-stage">
-            <OptionWheel
-              items={NAV_TABS.map((t) => t.label)}
-              defaultSelected={activeNavIndex}
-              textColor="#787882"
-              activeColor="#ffffff"
-              side="left"
-              fontSize={isCompactScreen ? 1.35 : 1.9}
-              spacing={isCompactScreen ? 1.65 : 1.9}
-              curve={1}
-              tilt={isCompactScreen ? 14 : 11}
-              blur={1.2}
-              fade={0.32}
-              minOpacity={0.15}
-              smoothing={190}
-              inset={isCompactScreen ? 18 : 22}
-              loop={false}
-              draggable
-              onChange={(idx) => {
-                const next = NAV_TABS[idx];
-                if (next) handleSelectTab(next.id);
-              }}
+        {!isCompactScreen ? (
+          <nav className="wheel-nav-rail" aria-label="Workspace navigation">
+            <div className="wheel-nav-stage">
+              <OptionWheel
+                items={NAV_TABS.map((t) => t.label)}
+                defaultSelected={activeNavIndex}
+                textColor="#787882"
+                activeColor="#ffffff"
+                side="left"
+                fontSize={isMediumDesktop ? 1.58 : 1.9}
+                spacing={isMediumDesktop ? 1.75 : 1.9}
+                curve={1}
+                tilt={11}
+                blur={1.2}
+                fade={0.32}
+                minOpacity={0.15}
+                smoothing={190}
+                inset={isMediumDesktop ? 16 : 22}
+                loop={false}
+                draggable
+                onChange={(idx) => {
+                  const next = NAV_TABS[idx];
+                  if (next) handleSelectTab(next.id);
+                }}
+              />
+            </div>
+            <div className="wheel-nav-hint">
+              Scroll, drag, or click to switch
+            </div>
+          </nav>
+        ) : (
+          <header className="mobile-top-header">
+            <nav className="mobile-nav-tabs" aria-label="Workspace navigation">
+              {NAV_TABS.map((tab) => {
+                const isActive = activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    className={`mobile-tab-pill ${isActive ? "active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={() => handleSelectTab(tab.id)}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
+            <ProfileMenu
+              inline
+              userEmail={session.user?.email}
+              healthState={healthState}
+              open={profileOpen}
+              onToggle={handleToggleProfile}
             />
-          </div>
-          <div className="wheel-nav-hint">
-            Scroll, drag, or click to switch
-          </div>
-        </nav>
+          </header>
+        )}
 
         <div className="main-wrapper">
           <main className={`main-content ${isConversationalTab ? "chat-mode" : ""} ${activeTab === "voice" ? "voice-mode" : ""}`}>
@@ -634,7 +666,7 @@ export default function App() {
                 documents={documents}
                 loading={docsLoading}
                 uploading={uploading}
-                shiftedLeft={profileOpen}
+                shiftedLeft={profileOpen && !isCompactScreen}
                 onUploadFile={handleUploadFile}
                 onDeleteDocument={handleDeleteDocument}
                 onRefresh={loadWorkspaceData}
@@ -676,7 +708,8 @@ export default function App() {
             {activeTab === "voice" ? (
               <VoiceChatView
                 ref={voiceCallRef}
-                drawerOpen={rightDrawerOpen}
+                drawerOpen={rightDrawerOpen && !isCompactScreen}
+                isCompactScreen={isCompactScreen}
                 audioBridgeRef={voiceAudioRef}
                 messages={messages}
                 loadingMessages={messagesLoading}
@@ -690,6 +723,17 @@ export default function App() {
             ) : null}
           </main>
         </div>
+
+        {isCompactScreen && rightDrawerOpen ? (
+          <div
+            className="mobile-drawer-backdrop"
+            aria-hidden="true"
+            onClick={() => {
+              setProfileOpen(false);
+              setChatHistoryOpen(false);
+            }}
+          />
+        ) : null}
 
         <ProfileDrawer
           open={profileOpen}
@@ -709,9 +753,15 @@ export default function App() {
             open={chatHistoryOpen}
             conversations={conversations}
             activeConversationId={activeConversationId}
-            onSelectConversation={handleOpenConversation}
+            onSelectConversation={(id) => {
+              handleOpenConversation(id);
+              if (isCompactScreen) setChatHistoryOpen(false);
+            }}
             onDeleteConversation={handleDeleteConversation}
-            onNewChat={handleNewChat}
+            onNewChat={() => {
+              handleNewChat();
+              if (isCompactScreen) setChatHistoryOpen(false);
+            }}
             onClose={() => setChatHistoryOpen(false)}
           />
         ) : null}
