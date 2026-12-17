@@ -63,7 +63,7 @@ export function createApiClient({ baseUrl, fetchImpl } = {}) {
 
   async function request(
     path,
-    { method = "GET", token = null, body = null, isFormData = false, timeoutMs = 75000 } = {}
+    { method = "GET", token = null, body = null, isFormData = false, timeoutMs = 45000 } = {}
   ) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -268,8 +268,8 @@ export function createApiClient({ baseUrl, fetchImpl } = {}) {
   return {
     baseUrl: resolvedBaseUrl,
 
-    checkHealth({ timeoutMs = 20000 } = {}) {
-      return request("/health", { timeoutMs });
+    checkHealth() {
+      return request("/health", { timeoutMs: 12000 });
     },
 
     listDocuments(token) {

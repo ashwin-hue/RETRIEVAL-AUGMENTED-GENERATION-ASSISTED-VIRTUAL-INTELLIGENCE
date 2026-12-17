@@ -2107,133 +2107,6 @@ button.vc-live-pill:hover {
   margin-top: 10px;
 }
 
-/* Backend Cold-Start Wake Loading Screen */
-.wake-screen-card {
-  width: 100%;
-  max-width: 460px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 22px;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.76);
-}
-
-.wake-card-inner {
-  padding: 34px 30px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 12px;
-}
-
-.wake-orbit {
-  position: relative;
-  width: 54px;
-  height: 54px;
-  display: grid;
-  place-items: center;
-  margin-bottom: 4px;
-}
-
-.wake-orbit-ring {
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.14);
-  border-top-color: var(--accent);
-  border-right-color: rgba(255, 255, 255, 0.48);
-  animation: wake-spin 1.15s linear infinite;
-}
-
-.wake-orbit-core {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background-color: var(--accent);
-  box-shadow: 0 0 18px rgba(255, 255, 255, 0.55);
-  animation: wake-pulse 1.8s ease-in-out infinite;
-}
-
-.wake-orbit.paused .wake-orbit-ring {
-  animation-play-state: paused;
-  border-top-color: var(--warning);
-  border-right-color: rgba(223, 176, 92, 0.45);
-}
-
-.wake-orbit.paused .wake-orbit-core {
-  animation-play-state: paused;
-  background-color: var(--warning);
-  box-shadow: 0 0 14px rgba(223, 176, 92, 0.45);
-}
-
-.wake-title {
-  margin: 0;
-  font-size: clamp(22px, 3vw, 27px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--text-primary);
-}
-
-.wake-progress-block {
-  width: 100%;
-  margin-top: 4px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.wake-progress-track {
-  width: 100%;
-  height: 5px;
-  border-radius: var(--radius-pill);
-  background-color: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-
-.wake-progress-fill {
-  height: 100%;
-  border-radius: var(--radius-pill);
-  background: linear-gradient(90deg, rgba(255, 255, 255, 0.55), #ffffff);
-  transition: width 450ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.wake-progress-fill.timeout {
-  background: linear-gradient(90deg, rgba(223, 176, 92, 0.6), var(--warning));
-}
-
-.wake-meta-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-
-.wake-error-detail {
-  margin: 2px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--warning);
-  max-width: 40ch;
-}
-
-@keyframes wake-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes wake-pulse {
-  0%,
-  100% {
-    transform: scale(0.92);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.15);
-    opacity: 1;
-  }
-}
-
 /* ============================================================================
    Responsive Breakpoints (Laptop, Tablet & Mobile)
    ============================================================================ */
@@ -2564,19 +2437,8 @@ button.vc-live-pill:hover {
     max-width: 100%;
   }
 
-  .system-status-inner,
-  .wake-card-inner {
+  .system-status-inner {
     padding: 28px 20px;
-  }
-
-  .wake-actions,
-  .system-status-actions {
-    width: 100%;
-  }
-
-  .wake-actions .btn,
-  .system-status-actions .btn {
-    width: 100%;
   }
 
   .modal-card-body {

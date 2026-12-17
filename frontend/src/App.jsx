@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { apiClient, ApiError } from "./api/client";
 import { isSupabaseConfigured, supabase } from "./api/supabase";
 import { AuthView } from "./components/AuthView";
-import { BackendWakeScreen } from "./components/BackendWakeScreen";
 import { ChatHistoryDrawer } from "./components/ChatHistoryDrawer";
 import { ChatView } from "./components/ChatView";
 import { DashboardView } from "./components/DashboardView";
@@ -58,24 +57,11 @@ export default function App() {
   const streamAbortRef = useRef(null);
   const voiceCallRef = useRef(null);
   const voiceAudioRef = useRef({ level: 0, burst: 0, state: "idle" });
-  const wakeRunIdRef = useRef(0);
-  const hiddenAtRef = useRef(0);
-  const accessTokenRef = useRef(null);
 
   const [banner, setBanner] = useState({ tone: "error", title: "", message: "" });
   const [healthState, setHealthState] = useState({ status: "checking", detail: "" });
-  const [wakeState, setWakeState] = useState({
-    status: "checking",
-    elapsedSeconds: 0,
-    attempt: 1,
-    detail: "",
-  });
-  const [workspaceReady, setWorkspaceReady] = useState(false);
-  const [wakeGracePassed, setWakeGracePassed] = useState(false);
-  const [wakeDismissed, setWakeDismissed] = useState(false);
 
   const accessToken = session?.access_token || null;
-  accessTokenRef.current = accessToken;
 
   useEffect(() => {
     const onResize = () => setViewportWidth(window.innerWidth);
@@ -122,8 +108,6 @@ export default function App() {
         setActiveConversationId(null);
         setChatHistoryOpen(false);
         setProfileOpen(false);
-        setWorkspaceReady(false);
-        setWakeDismissed(false);
       }
     });
 
@@ -133,97 +117,22 @@ export default function App() {
   const refreshHealth = useCallback(async () => {
     setHealthState({ status: "checking", detail: "Connecting to FastAPI backend..." });
     try {
-      const health = await apiClient.checkHealth({ timeoutMs: 25000 });
+      const health = await apiClient.checkHealth();
       setHealthState({
         status: health.status === "ok" ? "ok" : "degraded",
         detail: health.status === "ok" ? "" : "Document assistant is starting up.",
       });
-      return true;
     } catch (err) {
       setHealthState({
         status: "offline",
         detail: err.message,
       });
-      return false;
-    }
-  }, []);
-
-  const wakeBackend = useCallback(async () => {
-    const runId = ++wakeRunIdRef.current;
-    const startedAt = Date.now();
-    const maxWakeMs = 95000;
-
-    setHealthState({ status: "checking", detail: "Waking FastAPI backend..." });
-    setWakeState({ status: "checking", elapsedSeconds: 0, attempt: 1, detail: "" });
-
-    const ticker = setInterval(() => {
-      if (wakeRunIdRef.current !== runId) return;
-      const elapsedSeconds = Math.floor((Date.now() - startedAt) / 1000);
-      setWakeState((prev) => ({ ...prev, elapsedSeconds }));
-    }, 1000);
-
-    try {
-      let attempt = 1;
-      while (wakeRunIdRef.current === runId) {
-        setWakeState((prev) => ({
-          ...prev,
-          status: "checking",
-          attempt,
-          elapsedSeconds: Math.floor((Date.now() - startedAt) / 1000),
-        }));
-
-        try {
-          const health = await apiClient.checkHealth({ timeoutMs: 18000 });
-          if (wakeRunIdRef.current !== runId) return false;
-          setHealthState({
-            status: health.status === "ok" ? "ok" : "degraded",
-            detail: health.status === "ok" ? "" : "Document assistant is starting up.",
-          });
-          setWakeState((prev) => ({
-            ...prev,
-            status: accessTokenRef.current ? "syncing" : "ready",
-            detail: "",
-          }));
-          return true;
-        } catch (err) {
-          if (wakeRunIdRef.current !== runId) return false;
-          const elapsedMs = Date.now() - startedAt;
-          if (elapsedMs >= maxWakeMs) {
-            setHealthState({ status: "offline", detail: err.message });
-            setWakeState({
-              status: "timeout",
-              elapsedSeconds: Math.floor(elapsedMs / 1000),
-              attempt,
-              detail: err.message,
-            });
-            return false;
-          }
-          attempt += 1;
-          await new Promise((resolve) => setTimeout(resolve, 1800));
-        }
-      }
-      return false;
-    } finally {
-      clearInterval(ticker);
     }
   }, []);
 
   useEffect(() => {
-    if (!isOnline) return undefined;
-    wakeBackend();
-    return () => {
-      wakeRunIdRef.current += 1;
-    };
-  }, [isOnline, wakeBackend]);
-
-  useEffect(() => {
-    if (!session || workspaceReady || wakeDismissed) {
-      setWakeGracePassed(false);
-      return undefined;
-    }
-    const timer = setTimeout(() => setWakeGracePassed(true), 350);
-    return () => clearTimeout(timer);
-  }, [session, workspaceReady, wakeDismissed]);
+    refreshHealth();
+  }, [refreshHealth]);
 
   const loadWorkspaceData = useCallback(async () => {
     if (!accessToken) return;
@@ -250,49 +159,29 @@ export default function App() {
       });
     } finally {
       setDocsLoading(false);
-      setWorkspaceReady(true);
-      setWakeState((prev) => ({ ...prev, status: "ready" }));
     }
   }, [accessToken]);
 
   useEffect(() => {
     if (!accessToken || !isOnline) return;
-    if (healthState.status === "ok" || healthState.status === "degraded") {
-      loadWorkspaceData();
-    }
-  }, [accessToken, isOnline, healthState.status, loadWorkspaceData]);
+    loadWorkspaceData();
+  }, [accessToken, isOnline, loadWorkspaceData]);
 
   useEffect(() => {
     const handleOnline = () => {
       setIsOnline(true);
+      refreshHealth();
     };
     const handleOffline = () => {
-      wakeRunIdRef.current += 1;
       streamAbortRef.current?.abort();
       setIsOnline(false);
-    };
-    const handleVisibility = () => {
-      if (document.visibilityState === "hidden") {
-        hiddenAtRef.current = Date.now();
-        return;
-      }
-      if (
-        document.visibilityState === "visible" &&
-        hiddenAtRef.current > 0 &&
-        Date.now() - hiddenAtRef.current > 10 * 60 * 1000
-      ) {
-        hiddenAtRef.current = 0;
-        refreshHealth();
-      }
     };
 
     window.addEventListener("online", handleOnline);
     window.addEventListener("offline", handleOffline);
-    document.addEventListener("visibilitychange", handleVisibility);
     return () => {
       window.removeEventListener("online", handleOnline);
       window.removeEventListener("offline", handleOffline);
-      document.removeEventListener("visibilitychange", handleVisibility);
     };
   }, [refreshHealth]);
 
@@ -303,13 +192,9 @@ export default function App() {
       return false;
     }
     setIsOnline(true);
-    setWakeDismissed(false);
+    refreshHealth();
+    if (accessToken) loadWorkspaceData();
     return true;
-  }
-
-  function handleRetryWake() {
-    setWakeDismissed(false);
-    wakeBackend();
   }
 
   async function handleUploadFile(file) {
@@ -588,36 +473,15 @@ export default function App() {
   }
 
   if (!authReady) {
-    return <BackendWakeScreen mode="boot" />;
+    return (
+      <div style={{ minHeight: "100dvh", display: "grid", placeItems: "center", color: "var(--text-secondary)" }}>
+        Loading workspace...
+      </div>
+    );
   }
 
   if (!session) {
     return <AuthView />;
-  }
-
-  if (!workspaceReady && !wakeDismissed) {
-    if (!wakeGracePassed && wakeState.status !== "timeout") {
-      return <div className="app-shell" aria-hidden="true" />;
-    }
-    return (
-      <BackendWakeScreen
-        mode={
-          wakeState.status === "timeout"
-            ? "timeout"
-            : wakeState.status === "syncing"
-              ? "syncing"
-              : "waking"
-        }
-        elapsedSeconds={wakeState.elapsedSeconds}
-        attempt={wakeState.attempt}
-        errorDetail={wakeState.detail}
-        onRetry={handleRetryWake}
-        onContinueAnyway={() => {
-          setWakeDismissed(true);
-          if (accessToken) loadWorkspaceData();
-        }}
-      />
-    );
   }
 
   const activeNavIndex = Math.max(0, NAV_TABS.findIndex((t) => t.id === activeTab));
@@ -781,16 +645,7 @@ export default function App() {
               tone={banner.tone}
               title={banner.title}
               message={banner.message}
-              onRetry={
-                banner.tone === "warning"
-                  ? () => {
-                      wakeBackend();
-                      if (healthState.status === "ok" || healthState.status === "degraded") {
-                        loadWorkspaceData();
-                      }
-                    }
-                  : null
-              }
+              onRetry={banner.tone === "warning" ? () => { refreshHealth(); loadWorkspaceData(); } : null}
               onDismiss={() => setBanner({ tone: "error", title: "", message: "" })}
             />
 

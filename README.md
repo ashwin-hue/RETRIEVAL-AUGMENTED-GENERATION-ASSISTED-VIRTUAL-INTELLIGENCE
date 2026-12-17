@@ -33,7 +33,7 @@ Users sign in with Google OAuth, upload PDF documents, extract page-numbered tex
 
 ```
 React 18 + Vite Frontend (Netlify · Responsive Desktop & Mobile SPA)
-        │  HTTPS REST + SSE + Supabase Auth Bearer JWT + Cold-Start Wake Polling
+        │  HTTPS REST + SSE + Supabase Auth Bearer JWT
         ▼
 FastAPI Backend (Docker · Render Free 512 MB · --workers 1)
   ├── PyMuPDF               ──▶ PDF validation & page-by-page extraction
@@ -93,7 +93,7 @@ For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TE
 
 | Layer | Technology | Role in RAGAVI |
 | --- | --- | --- |
-| **Frontend UI** | **React 18**, **Vite 6**, **JavaScript**, **CSS** | Responsive workspace across desktop, tablet, and mobile (`Overview`, `Documents`, `AI Chat`, `Voice Chat`, `Profile`, `BackendWakeScreen`, `404`/`Offline` views) |
+| **Frontend UI** | **React 18**, **Vite 6**, **JavaScript**, **CSS** | Responsive workspace across desktop, tablet, and mobile (`Overview`, `Documents`, `AI Chat`, `Voice Chat`, `Profile`, `404`/`Offline` views) |
 | **Frontend Libraries & Effects** | `@supabase/supabase-js`, `lucide-react`, `matter-js`, WebAudio `AudioContext` / `AnalyserNode`, `MediaRecorder`, Web Speech API | Google OAuth client, icons, interactive folder physics, WebGL2 backdrops (`Heatwave`, `Ferrofluid`), custom navigation/drawer surfaces (`OptionWheel`, `FolderFloat`, `Shredder`, `GlassSurface`), real-time voice capture & playback |
 | **Frontend Hosting** | **Netlify** (`frontend/netlify.toml`, `frontend/public/_redirects`), **Vercel** (`frontend/vercel.json`) | Static Vite SPA hosting with SPA fallback rewrites, security headers, and `SECRETS_SCAN_OMIT_KEYS` for public `VITE_*` variables |
 | **Backend Framework** | **Python 3.12**, **FastAPI**, **Uvicorn** (`--workers 1`), **Pydantic v2** | Async/sync REST API, SSE streaming, schema validation, CORS, and JWT enforcement |
@@ -150,11 +150,11 @@ For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TE
     ├── public/
     │   └── _redirects                  # Static SPA fallback rule for dist/ deployments
     └── src/
-        ├── App.jsx                     # App shell, responsive nav, backend wake pre-warming & routing
+        ├── App.jsx                     # App shell, responsive navigation & routing
         ├── main.jsx
         ├── api/                        # FastAPI HTTP/SSE/audio client & Supabase Auth client
         ├── assets/                     # Sign-in hero artwork
-        ├── components/                 # Auth, Dashboard, Documents, AI Chat, Voice Chat, Profile, Wake & Status pages
+        ├── components/                 # Auth, Dashboard, Documents, AI Chat, Voice Chat, Profile & Status pages
         ├── styles/                     # Design tokens, global CSS, and responsive layout styles
         └── utils/                      # Routing, plain-text formatting, voice segmentation & neural speech player
 ```
@@ -209,7 +209,6 @@ Open `http://localhost:5173`.
 - **Memory footprint:** Quantized `onnxruntime` (`onnx/model_quint8_avx2.onnx` for `sentence-transformers/all-MiniLM-L6-v2`) with `--workers 1` runs at **~208 MB RSS**, fitting comfortably inside **Render's 512 MB Free tier** (via [`render.yaml`](render.yaml) or [`backend/Dockerfile`](backend/Dockerfile)).
 - Set environment variables: `ENVIRONMENT=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_PROVIDER=groq`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, optional `GOOGLE_API_KEY`, `GEMINI_MODEL=gemini-3.8-flash`, `EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2`, `EMBEDDING_DIMENSION=384`, and `CORS_ORIGINS=https://<your-site>.netlify.app,http://localhost:5173`.
 - Verify `GET https://<your-backend-url>/health` returns HTTP `200`.
-- **Cold-start handling:** Free Render instances sleep after 15 minutes of inactivity (~50s boot). [`App.jsx`](frontend/src/App.jsx) pre-warms `/health` on load and presents [`BackendWakeScreen.jsx`](frontend/src/components/BackendWakeScreen.jsx) until ready.
 
 ### 2. Deploy Frontend (`Netlify` / `Vercel`)
 1. Import the GitHub repository in **Netlify** with **Base directory** = `frontend`, **Build command** = `npm run build`, and **Publish directory** = `dist` (configured in [`frontend/netlify.toml`](frontend/netlify.toml)).
