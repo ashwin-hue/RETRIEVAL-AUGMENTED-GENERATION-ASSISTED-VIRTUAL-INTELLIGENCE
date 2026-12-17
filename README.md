@@ -12,13 +12,10 @@
 
 <br>
 
-**RAGAVI** (*Retrieval-Augmented Generation Assisted Virtual Intelligence*) is a cloud-hosted document intelligence and real-time voice AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **ONNX Runtime** (`sentence-transformers/all-MiniLM-L6-v2`), **Supabase (PostgreSQL + pgvector + Storage + Google OAuth)**, **Groq API**, **Microsoft Edge Neural TTS (`edge-tts`)**, and **Google Gemini API** (fallback).
+**Retrieval-Augmented Generation Assisted Virtual Intelligence** is a cloud-hosted document intelligence and real-time voice AI assistant built with **React + Vite**, **FastAPI**, **PyMuPDF**, **LangChain**, **LangGraph**, **ONNX Runtime** (`sentence-transformers/all-MiniLM-L6-v2`), **Supabase (PostgreSQL + pgvector + Storage + Google OAuth)**, **Groq API**, **Microsoft Edge Neural TTS (`edge-tts`)**, and **Google Gemini API** (fallback).
 
 Users sign in with Google OAuth, upload PDF documents, extract page-numbered text, index 384-dimensional vector embeddings into Supabase `pgvector`, stream real-time AI answers in **AI Chat** and live **Voice Chat**, listen via neural speech synthesis, inspect page citations, and manage persistent conversations across desktop and mobile devices.
 
-<div align="center">
-<img src="docs/assets/stats.svg" alt="384-d embeddings, 750/120 chunking, 14 REST endpoints, about 208 MB backend memory" width="100%">
-</div>
 
 <img src="docs/assets/divider.svg" alt="" width="100%">
 
