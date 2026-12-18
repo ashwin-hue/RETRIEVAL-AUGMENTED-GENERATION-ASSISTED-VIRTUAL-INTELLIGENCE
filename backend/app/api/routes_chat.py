@@ -1,9 +1,12 @@
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import random
 import re
+import time
 from typing import Dict, List, Tuple
 from uuid import UUID, uuid4
+import zlib
 
 import edge_tts
 from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile, status
@@ -23,6 +26,8 @@ from app.rag.graph import (
 from app.schemas.chat import (
     ChatQueryRequest,
     ChatQueryResponse,
+    ChatSuggestionsRequest,
+    ChatSuggestionsResponse,
     ConversationListResponse,
     ConversationMessagesResponse,
     ConversationOut,
@@ -464,6 +469,215 @@ def stream_chat(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+def _parse_suggestion_list(raw_text: str) -> List[str]:
+    text = (raw_text or "").strip()
+    if not text:
+        return []
+    match = re.search(r"\[[\s\S]*\]", text)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, list):
+                cleaned: List[str] = []
+                for item in parsed:
+                    if not isinstance(item, str):
+                        continue
+                    q = " ".join(item.split()).strip(" \"'-•0123456789.)")
+                    if q and q not in cleaned:
+                        cleaned.append(q[:120])
+                if cleaned:
+                    return cleaned[:3]
+        except Exception:
+            pass
+
+    lines: List[str] = []
+    for line in text.splitlines():
+        q = re.sub(r"^\s*(?:[-*•]|\d+[.)])\s*", "", line).strip(" \"'")
+        if len(q) >= 12 and q not in lines:
+            lines.append(q[:120])
+    return lines[:3]
+
+
+def _build_dynamic_fallback_suggestions(
+    docs: List[dict],
+    chunks: List[dict],
+    seed: int,
+) -> List[str]:
+    rng = random.Random(seed)
+    if docs:
+        doc_by_id = {str(d.get("id")): d for d in docs}
+        templates = [
+            "What are the main findings in {filename} around page {page}?",
+            "List the key terms or definitions introduced in {filename}.",
+            "What concrete decisions or action points appear in {filename}?",
+            "Compare the sections covered across {filename} on page {page}.",
+            "Which metrics, limits, or rules are highlighted in {filename}?",
+            "Give a concise brief of {filename} for a quick review.",
+        ]
+        results: List[str] = []
+        pool = list(chunks) if chunks else [{"document_id": d.get("id"), "page_number": 1} for d in docs]
+        rng.shuffle(pool)
+        tpl_order = list(range(len(templates)))
+        rng.shuffle(tpl_order)
+        for offset, tpl_idx in enumerate(tpl_order):
+            entry = pool[offset % len(pool)]
+            doc = doc_by_id.get(str(entry.get("document_id"))) or docs[offset % len(docs)]
+            fname = doc.get("filename") or "this document"
+            page = entry.get("page_number") or 1
+            candidate = templates[tpl_idx].format(filename=fname, page=page)
+            if candidate not in results:
+                results.append(candidate)
+            if len(results) >= 3:
+                break
+        return results[:3]
+
+    general_pool = [
+        "Compare cosine similarity and dot product for vector search.",
+        "Walk me through how RAGAVI indexes and retrieves PDF pages.",
+        "Draft a concise study plan for learning FastAPI and LangGraph.",
+        "Explain how HNSW indexes speed up pgvector similarity queries.",
+        "How should I structure technical notes before uploading a PDF?",
+        "Compare hybrid assistant mode with strict document-grounded mode.",
+        "Give me 3 focused questions to test understanding of vector embeddings.",
+        "Summarize the trade-offs between small chunk sizes and large chunks.",
+        "What makes a retrieval prompt resist hallucinations cleanly?",
+        "Design a quick checklist for reviewing technical specifications.",
+        "How do lexical keyword matching and semantic search complement each other?",
+        "Explain token context windows and why chunk overlap matters.",
+        "Outline best practices for summarizing multi-chapter research PDFs.",
+        "What questions should I ask first when auditing a system architecture doc?",
+        "Turn a complex technical concept into a 60-second spoken explanation.",
+    ]
+    return rng.sample(general_pool, 3)
+
+
+@router.post("/chat/suggestions", response_model=ChatSuggestionsResponse)
+async def get_chat_suggestions(
+    payload: ChatSuggestionsRequest,
+    current_user: CurrentUser = Depends(get_current_user),
+) -> ChatSuggestionsResponse:
+    """Generate dynamic, per-account question suggestions from the user's documents."""
+    client = get_user_supabase_client(current_user.access_token)
+    selected_ids = (
+        _verify_selected_documents(client, payload.document_ids, current_user.id)
+        if payload.document_ids
+        else []
+    )
+
+    doc_query = (
+        client.table("documents")
+        .select("id, filename, page_count, chunk_count")
+        .eq("user_id", current_user.id)
+        .eq("processing_status", "completed")
+    )
+    if selected_ids:
+        doc_query = doc_query.in_("id", selected_ids)
+    doc_res = doc_query.order("created_at", desc=True).limit(5).execute()
+    docs = getattr(doc_res, "data", None) or []
+
+    conv_res = (
+        client.table("conversations")
+        .select("title")
+        .eq("user_id", current_user.id)
+        .order("updated_at", desc=True)
+        .limit(5)
+        .execute()
+    )
+    recent_titles = [
+        row.get("title", "")
+        for row in (getattr(conv_res, "data", None) or [])
+        if row.get("title")
+    ]
+
+    user_hash = zlib.crc32(str(current_user.id).encode("utf-8"))
+    seed = user_hash + (
+        payload.refresh_seed if payload.refresh_seed is not None else int(time.time() // 30)
+    )
+
+    chunks: List[dict] = []
+    if docs:
+        target_ids = [str(d["id"]) for d in docs]
+        chunk_res = (
+            client.table("document_chunks")
+            .select("document_id, page_number, chunk_index, content")
+            .in_("document_id", target_ids)
+            .order("chunk_index", desc=False)
+            .limit(24)
+            .execute()
+        )
+        chunks = getattr(chunk_res, "data", None) or []
+
+    def _generate_with_llm() -> List[str]:
+        doc_by_id = {str(d.get("id")): d.get("filename", "document.pdf") for d in docs}
+        if docs and chunks:
+            sampled: List[str] = []
+            step = max(1, len(chunks) // 5)
+            offset = seed % len(chunks)
+            for idx in range(min(5, len(chunks))):
+                row = chunks[(offset + idx * step) % len(chunks)]
+                fname = doc_by_id.get(str(row.get("document_id")), "document.pdf")
+                excerpt = " ".join((row.get("content") or "").split())[:320]
+                sampled.append(f"[{fname} · p.{row.get('page_number', 1)}]: {excerpt}")
+
+            recent_note = (
+                f"\nAvoid repeating topics already asked: {', '.join(recent_titles)}."
+                if recent_titles
+                else ""
+            )
+            prompt = (
+                "Generate exactly 3 distinct, concise, specific user questions grounded directly "
+                "in the document excerpts below. Vary angles (concepts, specifics, comparisons/actions). "
+                "Each question must be under 95 characters and directly answerable from these files. "
+                f"Variation seed: {seed}.{recent_note}\n\n"
+                + "\n".join(sampled)
+                + '\n\nReturn ONLY a JSON array of 3 strings: ["...", "...", "..."]'
+            )
+        else:
+            lenses = [
+                "retrieval-augmented generation and semantic search",
+                "system architecture and technical trade-offs",
+                "preparing PDFs for research and technical interviews",
+                "vector databases, chunking strategies, and prompt grounding",
+                "practical AI assistant workflows and voice querying",
+            ]
+            chosen_lens = lenses[seed % len(lenses)]
+            prompt = (
+                f"Generate exactly 3 fresh, distinct, concise starter questions for an AI assistant user "
+                f"focusing around {chosen_lens}. Keep each under 85 characters. "
+                f"Variation seed: {seed}.\n"
+                'Return ONLY a JSON array of 3 strings: ["...", "...", "..."]'
+            )
+
+        llm = create_llm()
+        response = llm.invoke(prompt)
+        raw_content = getattr(response, "content", "")
+        if isinstance(raw_content, list):
+            raw_content = "".join(
+                part.get("text", "") if isinstance(part, dict) else str(part)
+                for part in raw_content
+            )
+        return _parse_suggestion_list(str(raw_content))
+
+    suggestions: List[str] = []
+    settings = get_settings()
+    if settings.llm_configured:
+        try:
+            suggestions = await run_in_threadpool(_generate_with_llm)
+        except Exception:
+            suggestions = []
+
+    if len(suggestions) < 3:
+        fallback = _build_dynamic_fallback_suggestions(docs, chunks, seed)
+        for item in fallback:
+            if item not in suggestions:
+                suggestions.append(item)
+            if len(suggestions) >= 3:
+                break
+
+    source = "documents" if docs else "general"
+    return ChatSuggestionsResponse(suggestions=suggestions[:3], source=source)
 
 
 @router.get("/conversations", response_model=ConversationListResponse)

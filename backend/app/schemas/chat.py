@@ -34,6 +34,20 @@ class ChatQueryRequest(BaseModel):
         return stripped
 
 
+class ChatSuggestionsRequest(BaseModel):
+    """Request payload for dynamic per-user question suggestions."""
+
+    document_ids: Optional[List[UUID]] = None
+    refresh_seed: Optional[int] = Field(default=None, ge=0)
+
+
+class ChatSuggestionsResponse(BaseModel):
+    """Dynamic question suggestions tailored to the user's documents or workspace."""
+
+    suggestions: List[str] = Field(default_factory=list)
+    source: Literal["documents", "workspace", "general"] = "general"
+
+
 class ChatQueryResponse(BaseModel):
     """AI response returned with verifiable source citations when document-grounded."""
 
