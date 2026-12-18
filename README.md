@@ -46,7 +46,6 @@ FastAPI Backend (Docker · Render Free 512 MB · --workers 1)
 </details>
 
 For pipeline diagrams, see [`ARCHITECTURE.md`](ARCHITECTURE.md).
-For detailed implementation walkthroughs, see [`TECHNICAL_LEARNING_GUIDE.md`](TECHNICAL_LEARNING_GUIDE.md).
 
 <img src="docs/assets/divider.svg" alt="" width="100%">
 
