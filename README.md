@@ -201,8 +201,7 @@ Open `http://localhost:5173`.
 <img src="docs/assets/deploy-pipeline.svg" alt="Animated deployment flow: Supabase, backend image, backend host, Netlify frontend, health check" width="100%">
 </div>
 
-### 1. Deploy Backend (`Docker` on Render Free 512 MB)
-- **Memory footprint:** Quantized `onnxruntime` (`onnx/model_quint8_avx2.onnx` for `sentence-transformers/all-MiniLM-L6-v2`) with `--workers 1` runs at **~208 MB RSS**, fitting comfortably inside **Render's 512 MB Free tier** (via [`render.yaml`](render.yaml) or [`backend/Dockerfile`](backend/Dockerfile)).
+### 1. Deploy Backend (`Docker` on Render)
 - Set environment variables: `ENVIRONMENT=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `LLM_PROVIDER=groq`, `GROQ_API_KEY`, `GROQ_MODEL=openai/gpt-oss-120b`, optional `GOOGLE_API_KEY`, `GEMINI_MODEL=gemini-3.8-flash`, `EMBEDDING_MODEL_NAME=sentence-transformers/all-MiniLM-L6-v2`, `EMBEDDING_DIMENSION=384`, and `CORS_ORIGINS=https://<your-site>.netlify.app,http://localhost:5173`.
 - Verify `GET https://<your-backend-url>/health` returns HTTP `200`.
 
