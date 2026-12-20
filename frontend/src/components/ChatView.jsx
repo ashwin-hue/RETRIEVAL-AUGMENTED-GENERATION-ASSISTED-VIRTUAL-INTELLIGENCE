@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   FileText,
   History,
   Plus,
+  RefreshCw,
   SendHorizontal,
   Square,
   Volume2,
@@ -19,20 +20,81 @@ import {
   splitForNeuralSpeech,
 } from "../utils/voice";
 
-const DOC_PROMPTS = [
-  "Summarize the main requirements and key numbers across my uploaded documents.",
-  "What home office stipend and monthly internet allowance are provided?",
-  "What are the key takeaways and action items in my uploaded files?",
-];
+function hashUserSeed(value = "") {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < value.length; i += 1) {
+    h ^= value.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
 
-const GENERAL_PROMPTS = [
-  "Introduce yourself — what does RAGAVI stand for and how can you assist me?",
-  "Explain how Retrieval-Augmented Generation prevents hallucinations.",
-  "Help me prepare 3 concise talking points for explaining a RAG pipeline.",
-];
+function makeSeededRng(seed) {
+  let state = (seed >>> 0) || 1;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickSeeded(items, count, rng) {
+  const pool = [...items];
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+
+function buildLocalDynamicSuggestions({ docs = [], userId = "", seed = 0 }) {
+  const rng = makeSeededRng((hashUserSeed(userId) + seed * 2654435761) >>> 0);
+  if (docs.length > 0) {
+    const templates = [
+      (doc) => `Summarize the core ideas in ${doc.filename}.`,
+      (doc) => `What key specifications or rules appear in ${doc.filename}?`,
+      (doc) => `Extract the main action points across ${doc.filename}.`,
+      (doc) =>
+        doc.page_count > 1
+          ? `What topics span pages 1 to ${doc.page_count} in ${doc.filename}?`
+          : `Break down the main takeaways in ${doc.filename}.`,
+      (doc) => `Highlight important definitions or metrics inside ${doc.filename}.`,
+      (doc) => `Compare the major sections covered in ${doc.filename}.`,
+    ];
+
+    const shuffledDocs = pickSeeded(docs, docs.length, rng);
+    const shuffledTemplates = pickSeeded(templates, templates.length, rng);
+    const results = [];
+    for (let i = 0; i < shuffledTemplates.length; i += 1) {
+      const doc = shuffledDocs[i % shuffledDocs.length];
+      const q = shuffledTemplates[i](doc);
+      if (!results.includes(q)) results.push(q);
+      if (results.length >= 3) break;
+    }
+    return results;
+  }
+
+  const starterPool = [
+    "Compare cosine similarity and dot product for vector search.",
+    "How does HNSW indexing speed up pgvector similarity queries?",
+    "Walk me through how RAG grounds responses in retrieved pages.",
+    "Compare hybrid assistant mode with strict document-only retrieval.",
+    "Give me a crisp study outline on chunk size vs chunk overlap.",
+    "What makes an AI system prompt resist hallucinations reliably?",
+    "Explain why L2-normalized embeddings simplify similarity ranking.",
+    "How should I structure technical notes before indexing a PDF?",
+    "Design 3 interview questions on building a cloud RAG assistant.",
+    "Outline best practices for summarizing multi-chapter technical PDFs.",
+    "How do lexical keyword search and vector embeddings complement each other?",
+    "Turn a complex system architecture topic into a 60-second briefing.",
+  ];
+  return pickSeeded(starterPool, 3, rng);
+}
 
 export function ChatView({
   documents,
+  userId = "",
   conversationTitle = "",
   conversationsCount = 0,
   historyOpen = false,
@@ -40,6 +102,8 @@ export function ChatView({
   selectedDocIds,
   onToggleDocId,
   onClearDocSelection,
+  assistantMode = "strict_rag",
+  onToggleAssistantMode,
   messages,
   loadingMessages,
   sending,
@@ -47,22 +111,81 @@ export function ChatView({
   onSendMessage,
   onStopStreaming,
   onNewChat,
+  onFetchSuggestions,
   onSynthesizeSpeech,
 }) {
   const [input, setInput] = useState("");
   const [speakingMsgId, setSpeakingMsgId] = useState(null);
+  const [suggestionSeed, setSuggestionSeed] = useState(() =>
+    Math.floor((Date.now() / 1000) % 10000)
+  );
+  const [remoteSuggestions, setRemoteSuggestions] = useState(null);
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
+
   const threadRef = useRef(null);
   const stickToBottomRef = useRef(true);
   const endRef = useRef(null);
   const onSynthesizeSpeechRef = useRef(onSynthesizeSpeech);
+  const onFetchSuggestionsRef = useRef(onFetchSuggestions);
   const ttsPlayerRef = useRef(null);
 
   onSynthesizeSpeechRef.current = onSynthesizeSpeech;
+  onFetchSuggestionsRef.current = onFetchSuggestions;
 
-  const completedDocs = documents.filter((d) => d.processing_status === "completed");
+  const completedDocs = useMemo(
+    () => documents.filter((d) => d.processing_status === "completed"),
+    [documents]
+  );
+  const scopedDocs = useMemo(() => {
+    if (selectedDocIds.length === 0) return completedDocs;
+    const filtered = completedDocs.filter((d) => selectedDocIds.includes(d.id));
+    return filtered.length > 0 ? filtered : completedDocs;
+  }, [completedDocs, selectedDocIds]);
+
+  const fallbackSuggestions = useMemo(
+    () => buildLocalDynamicSuggestions({ docs: scopedDocs, userId, seed: suggestionSeed }),
+    [scopedDocs, userId, suggestionSeed]
+  );
+  const activePrompts =
+    remoteSuggestions && remoteSuggestions.length > 0 ? remoteSuggestions : fallbackSuggestions;
+
+  const selectedScopeKey = selectedDocIds.join(",");
+  const completedDocIdsKey = completedDocs.map((d) => d.id).join(",");
+
+  useEffect(() => {
+    if (messages.length > 0 || loadingMessages || !onFetchSuggestionsRef.current) {
+      return undefined;
+    }
+    let cancelled = false;
+    setLoadingSuggestions(true);
+    Promise.resolve(
+      onFetchSuggestionsRef.current({
+        documentIds: selectedDocIds,
+        refreshSeed: suggestionSeed,
+      })
+    )
+      .then((res) => {
+        if (cancelled) return;
+        const list = Array.isArray(res?.suggestions)
+          ? res.suggestions.filter((item) => typeof item === "string" && item.trim())
+          : [];
+        setRemoteSuggestions(list.length > 0 ? list.slice(0, 3) : null);
+      })
+      .catch(() => {
+        if (!cancelled) setRemoteSuggestions(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingSuggestions(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages.length, loadingMessages, selectedScopeKey, completedDocIdsKey, suggestionSeed]);
+
   const ttsSupported = isSpeechSynthesisSupported();
   const ttsAvailable = ttsSupported || Boolean(onSynthesizeSpeech) || typeof Audio !== "undefined";
-  const activePrompts = completedDocs.length > 0 ? DOC_PROMPTS : GENERAL_PROMPTS;
   const firstUserMessage = messages.find((m) => m.role === "user")?.content || "";
   const headerTitle = conversationTitle
     ? deriveConversationTitle(conversationTitle)
@@ -159,6 +282,21 @@ export function ChatView({
         <div className="chat-header-actions">
           <button
             type="button"
+            className={`btn ${selectedDocIds.length > 0 || assistantMode === "strict_rag" ? "btn-primary" : ""}`}
+            onClick={onToggleAssistantMode}
+            disabled={selectedDocIds.length > 0 || !onToggleAssistantMode}
+            title={
+              selectedDocIds.length > 0
+                ? "Specific PDFs selected — strictly answering from selected documents"
+                : assistantMode === "strict_rag"
+                  ? "Docs Only: refuses questions not found in your uploaded PDFs (click to allow General AI)"
+                  : "General AI: falls back to general knowledge when no PDF passage matches (click for Docs Only)"
+            }
+          >
+            {selectedDocIds.length > 0 || assistantMode === "strict_rag" ? "Docs Only" : "General AI"}
+          </button>
+          <button
+            type="button"
             className={`btn ${historyOpen ? "btn-primary" : ""}`}
             onClick={onToggleHistory}
             aria-expanded={historyOpen}
@@ -166,7 +304,14 @@ export function ChatView({
             <History size={14} />
             History ({conversationsCount})
           </button>
-          <button type="button" className="btn" onClick={onNewChat}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setSuggestionSeed((prev) => prev + 1);
+              onNewChat();
+            }}
+          >
             <Plus size={14} />
             New chat
           </button>
@@ -220,12 +365,25 @@ export function ChatView({
           </GlassSurface>
         ) : messages.length === 0 ? (
           <div className="chat-empty">
-            <h2 style={{ margin: "0 0 6px", fontSize: 17 }}>Ask RAGAVI anything</h2>
-            <p style={{ margin: 0, color: "var(--text-secondary)" }}>
-              {completedDocs.length === 0
-                ? "Chat naturally in real time, or use the Voice Chat screen in the left menu for hands-free calls. Upload PDFs anytime to cite exact pages."
-                : "Ask about your uploaded PDFs or chat generally. RAGAVI searches your documents in real time, streams responses live, and cites verified pages."}
-            </p>
+            <div className="suggestions-header-row">
+              <span className="suggestions-header-label">
+                {selectedDocIds.length > 0
+                  ? "Suggested for selected PDFs"
+                  : completedDocs.length > 0
+                    ? "Suggested from your PDFs"
+                    : "Suggested prompts"}
+              </span>
+              <button
+                type="button"
+                className="btn-icon-ghost"
+                onClick={() => setSuggestionSeed((prev) => prev + 1)}
+                disabled={loadingSuggestions}
+                title="Generate new question suggestions"
+                aria-label="Generate new question suggestions"
+              >
+                <RefreshCw size={13} className={loadingSuggestions ? "spin" : ""} />
+              </button>
+            </div>
             <div className="prompt-suggestions">
               {activePrompts.map((prompt) => (
                 <GlassSurface

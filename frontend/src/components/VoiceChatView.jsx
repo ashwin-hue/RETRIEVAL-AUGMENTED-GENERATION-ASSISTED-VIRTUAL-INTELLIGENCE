@@ -33,6 +33,10 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
   {
     drawerOpen = false,
     isCompactScreen = false,
+    wakeEnabled = false,
+    wakeSignal = null,
+    onCallActiveChange,
+    onWakeConsumed,
     audioBridgeRef,
     messages,
     loadingMessages = false,
@@ -64,6 +68,19 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
   const [noMicHardware, setNoMicHardware] = useState(false);
   const [typedFallback, setTypedFallback] = useState("");
   const [voiceError, setVoiceError] = useState("");
+  const [captionUi, setCaptionUi] = useState({ stage: "done", text: "" });
+
+  const handledWakeIdRef = useRef(0);
+  const captionTimerRef = useRef(0);
+  const captionMetaRef = useRef({
+    stage: "done", // "buffering" | "speaking" | "done"
+    committedText: "",
+    activeText: "",
+    activeWords: [],
+    startAt: 0,
+    durationMs: 0,
+    charEnd: 0,
+  });
 
   const recognitionRef = useRef(null);
   const restartTimerRef = useRef(0);
@@ -193,11 +210,68 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
     }
   }, []);
 
+  const stopCaptionTicker = useCallback(() => {
+    if (captionTimerRef.current) {
+      clearInterval(captionTimerRef.current);
+      captionTimerRef.current = 0;
+    }
+  }, []);
+
+  const finishCaptions = useCallback(() => {
+    stopCaptionTicker();
+    captionMetaRef.current = {
+      stage: "done",
+      committedText: "",
+      activeText: "",
+      activeWords: [],
+      startAt: 0,
+      durationMs: 0,
+      charEnd: 0,
+    };
+    setCaptionUi({ stage: "done", text: "" });
+  }, [stopCaptionTicker]);
+
+  const computeCaptionSnapshot = useCallback(() => {
+    const meta = captionMetaRef.current;
+    if (meta.stage !== "speaking") return meta.committedText;
+
+    let partial = "";
+    if (meta.charEnd > 0 && meta.activeText) {
+      const idx = Math.min(meta.activeText.length, meta.charEnd);
+      const nextSpace = meta.activeText.indexOf(" ", idx);
+      partial = (nextSpace === -1 ? meta.activeText : meta.activeText.slice(0, nextSpace)).trim();
+    } else if (meta.activeWords.length > 0) {
+      const elapsed = Math.max(0, performance.now() - meta.startAt);
+      const dur = Math.max(350, meta.durationMs || 1200);
+      const progress = Math.min(1, Math.max(0.06, elapsed / dur));
+      const wordCount = Math.max(1, Math.ceil(meta.activeWords.length * progress));
+      partial = meta.activeWords.slice(0, wordCount).join(" ");
+    }
+
+    if (!meta.committedText) return partial;
+    if (!partial) return meta.committedText;
+    return `${meta.committedText} ${partial}`;
+  }, []);
+
+  const startCaptionTicker = useCallback(() => {
+    stopCaptionTicker();
+    setCaptionUi({ stage: "speaking", text: computeCaptionSnapshot() });
+    captionTimerRef.current = setInterval(() => {
+      const meta = captionMetaRef.current;
+      if (meta.stage !== "speaking") {
+        stopCaptionTicker();
+        return;
+      }
+      setCaptionUi({ stage: "speaking", text: computeCaptionSnapshot() });
+    }, 36);
+  }, [computeCaptionSnapshot, stopCaptionTicker]);
+
   const stopSpeechQueue = useCallback(() => {
     tokenBufferRef.current = "";
     speakBurstRef.current = 0;
     ttsPlayerRef.current?.stop();
-  }, []);
+    finishCaptions();
+  }, [finishCaptions]);
 
   const startRecognition = useCallback(() => {
     const speakingNow = ttsPlayerRef.current?.isSpeaking() ?? false;
@@ -370,22 +444,56 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
           stopRecognition();
           stopVadRecorder(true);
         },
-        onAudioStart: ({ isWebAudio }) => {
+        onAudioStart: ({ isWebAudio, text = "", durationMs = 0 }) => {
           lastBoundaryAtRef.current = 0;
           speakBurstRef.current = isWebAudio ? 0.72 : 0.82;
           setTtsBlocked(false);
           setVcState("speaking");
+
+          if (captionMetaRef.current.stage !== "done" && text) {
+            const cleaned = text.trim();
+            const words = cleaned ? cleaned.split(/\s+/) : [];
+            captionMetaRef.current = {
+              ...captionMetaRef.current,
+              stage: "speaking",
+              activeText: cleaned,
+              activeWords: words,
+              startAt: performance.now(),
+              durationMs: Math.max(350, durationMs || 1200),
+              charEnd: 0,
+            };
+            startCaptionTicker();
+          }
         },
-        onBoundary: (burst) => {
+        onBoundary: (burst, charEnd) => {
           lastBoundaryAtRef.current = performance.now();
           speakBurstRef.current = Math.max(speakBurstRef.current, burst);
+          if (typeof charEnd === "number" && captionMetaRef.current.stage === "speaking") {
+            captionMetaRef.current.charEnd = Math.max(captionMetaRef.current.charEnd, charEnd);
+          }
+        },
+        onSegmentEnd: ({ text = "" } = {}) => {
+          const meta = captionMetaRef.current;
+          if (meta.stage !== "speaking") return;
+          const completed = (text || meta.activeText || "").trim();
+          if (completed) {
+            meta.committedText = meta.committedText
+              ? `${meta.committedText} ${completed}`
+              : completed;
+          }
+          meta.activeText = "";
+          meta.activeWords = [];
+          meta.charEnd = 0;
+          setCaptionUi({ stage: "speaking", text: meta.committedText });
         },
         onBlocked: () => {
           setTtsBlocked(true);
+          finishCaptions();
         },
         onIdle: () => {
           speakBurstRef.current = 0;
           if (streamFinishedRef.current) {
+            finishCaptions();
             resumeListeningAfterTurn();
           }
         },
@@ -394,7 +502,13 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
       ttsPlayerRef.current = player;
     }
     return ttsPlayerRef.current;
-  }, [resumeListeningAfterTurn, stopRecognition, stopVadRecorder]);
+  }, [
+    finishCaptions,
+    resumeListeningAfterTurn,
+    startCaptionTicker,
+    stopRecognition,
+    stopVadRecorder,
+  ]);
 
   useImperativeHandle(
     ref,
@@ -406,6 +520,18 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
         streamFinishedRef.current = false;
         hadSpokenThisTurnRef.current = false;
         setVcState("thinking");
+        if (!ttsMutedRef.current && ttsAvailable && callActiveRef.current) {
+          captionMetaRef.current = {
+            stage: "buffering",
+            committedText: "",
+            activeText: "",
+            activeWords: [],
+            startAt: 0,
+            durationMs: 0,
+            charEnd: 0,
+          };
+          setCaptionUi({ stage: "buffering", text: "" });
+        }
       },
       pushToken(delta) {
         if (!callActiveRef.current || !delta) return;
@@ -873,8 +999,33 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
     stopVadRecorder,
   ]);
 
+  useEffect(() => {
+    onCallActiveChange?.(callActive);
+  }, [callActive, onCallActiveChange]);
+
+  useEffect(() => {
+    if (!wakeSignal?.id || wakeSignal.id === handledWakeIdRef.current) return;
+    handledWakeIdRef.current = wakeSignal.id;
+    unlockBrowserAudio();
+    setVoiceError("");
+    setMicPermissionNeeded(false);
+    setCallActive(true);
+    setMuted(false);
+
+    const prompt = (wakeSignal.prompt || "").trim();
+    if (prompt && !sendingRef.current) {
+      setVcState("thinking");
+      hadSpokenThisTurnRef.current = false;
+      streamFinishedRef.current = false;
+      tokenBufferRef.current = "";
+      onSendMessageRef.current?.(prompt, { voiceMode: true });
+    }
+    onWakeConsumed?.(wakeSignal.id);
+  }, [wakeSignal, unlockBrowserAudio, onWakeConsumed]);
+
   useEffect(
     () => () => {
+      stopCaptionTicker();
       stopRecognition();
       if (ttsPlayerRef.current) {
         ttsPlayerRef.current.destroy();
@@ -882,7 +1033,7 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
       }
       releaseMicAnalyser();
     },
-    [releaseMicAnalyser, stopRecognition]
+    [releaseMicAnalyser, stopCaptionTicker, stopRecognition]
   );
 
   function handleStartCall() {
@@ -988,7 +1139,9 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
 
   const stageStatusText =
     vcState === "idle"
-      ? "Call paused — press Start to speak"
+      ? wakeEnabled
+        ? 'Call paused — press Start or say "Hey RAGAVI"'
+        : "Call paused — press Start to speak"
       : vcState === "speaking"
         ? "RAGAVI is speaking"
         : vcState === "thinking"
@@ -1098,7 +1251,10 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
                 getTtsPlayer().setMuted(next);
                 if (next && vcStateRef.current === "speaking") {
                   streamFinishedRef.current = true;
+                  finishCaptions();
                   resumeListeningAfterTurn();
+                } else if (next) {
+                  finishCaptions();
                 }
               }}
               disabled={!ttsAvailable}
@@ -1149,18 +1305,33 @@ export const VoiceChatView = forwardRef(function VoiceChatView(
               ) : null}
 
               {lastAssistantMsg ? (
-                <div className="vc-ai-response-text">
-                  {lastAssistantMsg.streaming && !lastAssistantMsg.content
-                    ? stageStatusText
-                    : formatReadableText(lastAssistantMsg.content)}
-                  {lastAssistantMsg.streaming ? (
+                captionUi.stage === "buffering" && !ttsMuted && !ttsBlocked && callActive ? (
+                  <div className="vc-ai-response-text vc-caption-waiting">
+                    {lastAssistantMsg.streaming && !lastAssistantMsg.content
+                      ? stageStatusText
+                      : "Generating voice..."}
                     <span className="stream-cursor" aria-hidden="true" />
-                  ) : null}
-                </div>
+                  </div>
+                ) : captionUi.stage === "speaking" && !ttsMuted && !ttsBlocked ? (
+                  <div className="vc-ai-response-text" aria-live="polite">
+                    {captionUi.text || "Speaking..."}
+                    <span className="stream-cursor" aria-hidden="true" />
+                  </div>
+                ) : (
+                  <div className="vc-ai-response-text">
+                    {lastAssistantMsg.streaming && !lastAssistantMsg.content
+                      ? stageStatusText
+                      : formatReadableText(lastAssistantMsg.content)}
+                    {lastAssistantMsg.streaming ? (
+                      <span className="stream-cursor" aria-hidden="true" />
+                    ) : null}
+                  </div>
+                )
               ) : null}
 
               {lastAssistantMsg &&
               !lastAssistantMsg.streaming &&
+              captionUi.stage === "done" &&
               lastAssistantMsg.sources?.length > 0 ? (
                 <div className="vc-citations-wrap">
                   <CitationList citations={lastAssistantMsg.sources} />

@@ -22,7 +22,7 @@ class ChatQueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=2000)
     conversation_id: Optional[UUID] = None
     document_ids: Optional[List[UUID]] = None
-    assistant_mode: Literal["hybrid", "strict_rag"] = "hybrid"
+    assistant_mode: Literal["hybrid", "strict_rag"] = "strict_rag"
     voice_mode: bool = False
 
     @field_validator("question")

@@ -53,7 +53,7 @@ class Settings(BaseSettings):
 
     # RAG Retrieval
     retrieval_top_k: int = Field(default=5, alias="RETRIEVAL_TOP_K")
-    similarity_threshold: float = Field(default=0.28, alias="SIMILARITY_THRESHOLD")
+    similarity_threshold: float = Field(default=0.36, alias="SIMILARITY_THRESHOLD")
     max_history_messages: int = Field(default=6, alias="MAX_HISTORY_MESSAGES")
 
     # CORS

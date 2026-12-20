@@ -14,7 +14,12 @@ import { ProfileMenu } from "./components/ProfileMenu";
 import { StatusBanner } from "./components/StatusBanner";
 import { NotFoundView, OfflineView } from "./components/SystemStatusPage";
 import { VoiceChatView } from "./components/VoiceChatView";
+import { VoiceWakeButton } from "./components/VoiceWakeButton";
+import { useVoiceWake } from "./hooks/useVoiceWake";
 import { pathForTab, resolveRoute } from "./utils/routing";
+import { playWakeChime } from "./utils/voiceWake";
+
+const WAKE_STORAGE_KEY = "ragavi_voice_wake";
 
 const NAV_TABS = [
   { id: "dashboard", label: "Overview" },
@@ -50,9 +55,19 @@ export default function App() {
   const [messagesLoading, setMessagesLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const [selectedDocIds, setSelectedDocIds] = useState([]);
+  const [answerScopeMode, setAnswerScopeMode] = useState("strict_rag");
   const [streamStage, setStreamStage] = useState("");
   const [chatHistoryOpen, setChatHistoryOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [voiceWakeEnabled, setVoiceWakeEnabled] = useState(() => {
+    try {
+      return window.localStorage.getItem(WAKE_STORAGE_KEY) === "true";
+    } catch {
+      return false;
+    }
+  });
+  const [voiceCallActive, setVoiceCallActive] = useState(true);
+  const [wakeSignal, setWakeSignal] = useState({ id: 0, prompt: "" });
 
   const streamAbortRef = useRef(null);
   const voiceCallRef = useRef(null);
@@ -113,6 +128,14 @@ export default function App() {
 
     return () => subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WAKE_STORAGE_KEY, voiceWakeEnabled ? "true" : "false");
+    } catch {
+      // ignore storage quota/privacy mode restrictions
+    }
+  }, [voiceWakeEnabled]);
 
   const refreshHealth = useCallback(async () => {
     setHealthState({ status: "checking", detail: "Connecting to FastAPI backend..." });
@@ -308,7 +331,7 @@ export default function App() {
     const nowStamp = Date.now();
     const tempUserId = `temp-user-${nowStamp}`;
     const tempStreamId = `temp-stream-${nowStamp}`;
-    const effectiveAssistantMode = selectedDocIds.length > 0 ? "strict_rag" : "hybrid";
+    const effectiveAssistantMode = selectedDocIds.length > 0 ? "strict_rag" : answerScopeMode;
 
     const optimisticUserMsg = {
       id: tempUserId,
@@ -441,6 +464,77 @@ export default function App() {
     }
   }
 
+  const isVoiceCallActive = activeTab === "voice" && voiceCallActive;
+  const wakePaused =
+    !isOnline || !routeInfo.isKnown || !authReady || !session || isVoiceCallActive;
+
+  const handleVoiceWakeTrigger = useCallback(
+    ({ trailingPrompt = "" } = {}) => {
+      playWakeChime();
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.getVoices();
+          if (window.speechSynthesis.paused) {
+            window.speechSynthesis.resume();
+          }
+        } catch {
+          // ignore browser speech priming restrictions
+        }
+      }
+
+      setProfileOpen(false);
+      setChatHistoryOpen(false);
+      voiceAudioRef.current = { level: 0, burst: 0, state: "listening" };
+      setVoiceCallActive(true);
+      setWakeSignal((prev) => ({
+        id: prev.id + 1,
+        prompt: trailingPrompt || "",
+      }));
+
+      const nextPath = pathForTab("voice");
+      if (typeof window !== "undefined" && window.location.pathname !== nextPath) {
+        window.history.pushState({}, "", nextPath);
+      }
+      setRouteInfo({ isKnown: true, tab: "voice", pathname: nextPath });
+      setActiveTab("voice");
+    },
+    []
+  );
+
+  const handleToggleVoiceWake = useCallback(() => {
+    if (typeof window !== "undefined") {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) {
+        try {
+          const ctx = new Ctx();
+          if (ctx.state === "suspended") ctx.resume().catch(() => {});
+          setTimeout(() => ctx.close().catch(() => {}), 250);
+        } catch {
+          // ignore audio unlock error
+        }
+      }
+      if ("speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.getVoices();
+        } catch {
+          // ignore
+        }
+      }
+    }
+    setVoiceWakeEnabled((prev) => !prev);
+  }, []);
+
+  const voiceWake = useVoiceWake({
+    enabled: voiceWakeEnabled,
+    paused: wakePaused,
+    allowShortWake: activeTab === "voice" && !voiceCallActive,
+    onWake: handleVoiceWakeTrigger,
+    onTranscribeAudio: accessToken
+      ? (blob) => apiClient.transcribeVoice(blob, accessToken)
+      : null,
+    onPermissionDenied: () => setVoiceWakeEnabled(false),
+  });
+
   if (!isOnline) {
     return <OfflineView onRetry={handleRetryConnection} />;
   }
@@ -505,6 +599,8 @@ export default function App() {
       }
     } else {
       voiceAudioRef.current = { level: 0, burst: 0, state: "idle" };
+      setVoiceCallActive(false);
+      setWakeSignal((prev) => (prev.prompt ? { ...prev, prompt: "" } : prev));
     }
     if (tabId === "chat" && profileOpen) {
       setChatHistoryOpen(false);
@@ -571,13 +667,22 @@ export default function App() {
       )}
 
       {!isCompactScreen ? (
-        <ProfileMenu
-          userEmail={session.user?.email}
-          healthState={healthState}
-          open={profileOpen}
-          shiftedLeft={rightDrawerOpen}
-          onToggle={handleToggleProfile}
-        />
+        <div className={`floating-top-actions ${rightDrawerOpen ? "shifted-left" : ""}`}>
+          <VoiceWakeButton
+            supported={voiceWake.supported}
+            enabled={voiceWakeEnabled}
+            status={voiceWake.status}
+            error={voiceWake.error}
+            onToggle={handleToggleVoiceWake}
+          />
+          <ProfileMenu
+            inline
+            userEmail={session.user?.email}
+            healthState={healthState}
+            open={profileOpen}
+            onToggle={handleToggleProfile}
+          />
+        </div>
       ) : null}
 
       <div className="workspace-stage">
@@ -629,13 +734,22 @@ export default function App() {
                 );
               })}
             </nav>
-            <ProfileMenu
-              inline
-              userEmail={session.user?.email}
-              healthState={healthState}
-              open={profileOpen}
-              onToggle={handleToggleProfile}
-            />
+            <div className="mobile-top-actions">
+              <VoiceWakeButton
+                supported={voiceWake.supported}
+                enabled={voiceWakeEnabled}
+                status={voiceWake.status}
+                error={voiceWake.error}
+                onToggle={handleToggleVoiceWake}
+              />
+              <ProfileMenu
+                inline
+                userEmail={session.user?.email}
+                healthState={healthState}
+                open={profileOpen}
+                onToggle={handleToggleProfile}
+              />
+            </div>
           </header>
         )}
 
@@ -683,6 +797,7 @@ export default function App() {
             {activeTab === "chat" ? (
               <ChatView
                 documents={documents}
+                userId={session.user?.id || session.user?.email || ""}
                 conversationTitle={activeConversation?.title || ""}
                 conversationsCount={conversations.length}
                 historyOpen={chatHistoryOpen}
@@ -694,6 +809,10 @@ export default function App() {
                   )
                 }
                 onClearDocSelection={() => setSelectedDocIds([])}
+                assistantMode={answerScopeMode}
+                onToggleAssistantMode={() =>
+                  setAnswerScopeMode((prev) => (prev === "strict_rag" ? "hybrid" : "strict_rag"))
+                }
                 messages={messages}
                 loadingMessages={messagesLoading}
                 sending={sending}
@@ -701,6 +820,9 @@ export default function App() {
                 onSendMessage={handleSendMessage}
                 onStopStreaming={handleStopStreaming}
                 onNewChat={handleNewChat}
+                onFetchSuggestions={({ documentIds, refreshSeed }) =>
+                  apiClient.getChatSuggestions({ documentIds, refreshSeed }, accessToken)
+                }
                 onSynthesizeSpeech={(opts) => apiClient.synthesizeSpeech(opts, accessToken)}
               />
             ) : null}
@@ -710,6 +832,14 @@ export default function App() {
                 ref={voiceCallRef}
                 drawerOpen={rightDrawerOpen && !isCompactScreen}
                 isCompactScreen={isCompactScreen}
+                wakeEnabled={voiceWakeEnabled}
+                wakeSignal={wakeSignal}
+                onCallActiveChange={setVoiceCallActive}
+                onWakeConsumed={(consumedId) =>
+                  setWakeSignal((prev) =>
+                    prev.id === consumedId && prev.prompt ? { ...prev, prompt: "" } : prev
+                  )
+                }
                 audioBridgeRef={voiceAudioRef}
                 messages={messages}
                 loadingMessages={messagesLoading}
@@ -742,6 +872,11 @@ export default function App() {
           documentsCount={documents.length}
           processedCount={processedCount}
           conversationsCount={conversations.length}
+          voiceWakeSupported={voiceWake.supported}
+          voiceWakeEnabled={voiceWakeEnabled}
+          voiceWakeStatus={voiceWake.status}
+          voiceWakeError={voiceWake.error}
+          onToggleVoiceWake={handleToggleVoiceWake}
           onRefreshHealth={refreshHealth}
           onSignOut={handleSignOut}
           onDeleteProfile={handleDeleteProfile}

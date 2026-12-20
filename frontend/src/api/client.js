@@ -123,7 +123,7 @@ export function createApiClient({ baseUrl, fetchImpl } = {}) {
       question,
       conversationId = null,
       documentIds = null,
-      assistantMode = "hybrid",
+      assistantMode = "strict_rag",
       voiceMode = false,
     },
     token,
@@ -300,7 +300,7 @@ export function createApiClient({ baseUrl, fetchImpl } = {}) {
         question,
         conversationId = null,
         documentIds = null,
-        assistantMode = "hybrid",
+        assistantMode = "strict_rag",
         voiceMode = false,
       },
       token
@@ -320,6 +320,18 @@ export function createApiClient({ baseUrl, fetchImpl } = {}) {
     },
 
     streamChat,
+
+    getChatSuggestions({ documentIds = null, refreshSeed = null } = {}, token) {
+      return request("/chat/suggestions", {
+        method: "POST",
+        token,
+        body: {
+          document_ids: documentIds && documentIds.length > 0 ? documentIds : null,
+          refresh_seed: refreshSeed,
+        },
+        timeoutMs: 12000,
+      });
+    },
 
     transcribeVoice(audioBlob, token) {
       const formData = new FormData();

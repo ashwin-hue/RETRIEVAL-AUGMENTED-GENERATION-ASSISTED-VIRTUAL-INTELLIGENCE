@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { LogOut, RefreshCw, ShieldCheck, Trash2, User, X } from "lucide-react";
+import { AudioLines, LogOut, RefreshCw, ShieldCheck, Trash2, User, X } from "lucide-react";
 import GlassSurface from "./GlassSurface";
 
 export function ProfileDrawer({
@@ -9,6 +9,11 @@ export function ProfileDrawer({
   documentsCount = 0,
   processedCount = 0,
   conversationsCount = 0,
+  voiceWakeSupported = true,
+  voiceWakeEnabled = false,
+  voiceWakeStatus = "off",
+  voiceWakeError = "",
+  onToggleVoiceWake,
   onRefreshHealth,
   onSignOut,
   onDeleteProfile,
@@ -153,6 +158,36 @@ export function ProfileDrawer({
                 {healthState.detail ? (
                   <div className="profile-status-detail">{healthState.detail}</div>
                 ) : null}
+              </div>
+
+              <div className="profile-status-card">
+                <div className="profile-status-top">
+                  <div className="profile-status-heading">
+                    <AudioLines size={14} style={{ color: "var(--text-secondary)" }} />
+                    <span>Voice wake (&ldquo;Hey RAGAVI&rdquo;)</span>
+                  </div>
+                  <button
+                    type="button"
+                    className={`wake-drawer-toggle ${voiceWakeEnabled ? "active" : ""}`}
+                    onClick={onToggleVoiceWake}
+                    disabled={!voiceWakeSupported}
+                    aria-pressed={voiceWakeEnabled}
+                    tabIndex={open ? 0 : -1}
+                  >
+                    {voiceWakeEnabled ? "On" : "Off"}
+                  </button>
+                </div>
+                <div className="profile-status-detail" style={{ fontFamily: "var(--font-sans)" }}>
+                  {!voiceWakeSupported
+                    ? "Speech recognition is unavailable in this browser (use Chrome, Edge, or Safari)."
+                    : voiceWakeError
+                      ? voiceWakeError
+                      : voiceWakeEnabled
+                        ? voiceWakeStatus === "paused"
+                          ? "Standby while Voice Chat call is active."
+                          : 'Listening — say "Hey RAGAVI" or "Open voice chat" from any tab.'
+                        : 'Enable hands-free wake to launch Voice Chat with "Hey RAGAVI".'}
+                </div>
               </div>
 
               <div className="profile-actions-footer">

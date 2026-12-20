@@ -200,7 +200,13 @@ def _is_refusal_answer(answer_text: str) -> bool:
         "do not contain enough information",
         "does not contain enough information",
         "not mentioned in the provided",
+        "not mentioned in the uploaded",
+        "not found in the uploaded",
+        "not covered in the provided",
+        "do not mention",
+        "does not mention",
         "no relevant information in the uploaded documents",
+        "cannot find any information",
     )
     return any(marker in lowered for marker in refusal_markers)
 
@@ -232,6 +238,11 @@ def _effective_mode(state: RAGState) -> Literal["hybrid", "strict_rag"]:
 
 
 def _build_insufficient_answer(state: RAGState) -> str:
+    if not state.get("document_ids") and not (state.get("available_documents") or []):
+        return (
+            "No uploaded PDF documents are available to search yet. "
+            "Upload a PDF or switch to General AI mode to ask general questions."
+        )
     scope_note = (
         "the selected PDF documents"
         if state.get("document_ids")
@@ -285,13 +296,12 @@ def _make_prep_nodes(retriever: Any, settings: Any):
     """Build reusable intent, retrieval, and evaluation LangGraph nodes."""
 
     def classify_intent_node(state: RAGState) -> Dict[str, Any]:
-        mode = _effective_mode(state)
         question = state["question"]
         if _is_workspace_inventory_intent(question):
             return {"intent": "workspace_inventory"}
         intent: Literal["conversational", "workspace_inventory", "document_or_general"] = (
             "conversational"
-            if mode == "hybrid" and _is_conversational_intent(question)
+            if _is_conversational_intent(question)
             else "document_or_general"
         )
         return {"intent": intent}

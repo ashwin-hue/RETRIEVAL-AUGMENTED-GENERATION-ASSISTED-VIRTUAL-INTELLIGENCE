@@ -61,7 +61,7 @@ def search_similar_chunks(
     query_embedding: List[float],
     user_id: str,
     top_k: int = 5,
-    similarity_threshold: float = 0.28,
+    similarity_threshold: float = 0.36,
     document_ids: Optional[List[str]] = None,
 ) -> List[Document]:
     """Query Supabase pgvector via the match_document_chunks RPC function."""
@@ -109,7 +109,7 @@ class SupabasePgVectorRetriever(BaseRetriever):
     client: Any = Field(...)
     user_id: str = Field(...)
     top_k: int = Field(default=5)
-    similarity_threshold: float = Field(default=0.28)
+    similarity_threshold: float = Field(default=0.36)
     document_ids: Optional[List[str]] = Field(default=None)
 
     def _get_relevant_documents(

@@ -9,6 +9,12 @@ import {
  * WebAudio AnalyserNode playback (for voice-reactive UIs), HTML5 Audio fallback,
  * and browser SpeechSynthesis fallback (with OS-default retry on cloud voice failure).
  */
+function estimateSpeechDurationMs(text = "", rate = 1.05) {
+  const safeRate = Math.max(0.5, Number(rate) || 1);
+  const charsPerSec = 14.5 * safeRate;
+  return Math.max(600, Math.round((text.length / charsPerSec) * 1000));
+}
+
 export function createSpeechPlayer({
   getSynthesizeSpeech,
   getRate = () => 1.05,
@@ -16,6 +22,7 @@ export function createSpeechPlayer({
   onBeforePlay,
   onAudioStart,
   onBoundary,
+  onSegmentEnd,
   onBlocked,
   onIdle,
 } = {}) {
@@ -133,12 +140,17 @@ export function createSpeechPlayer({
     }
 
     clearWatchdog();
-    onAudioStart?.({ isWebAudio: false });
+    const rate = getRate();
+    onAudioStart?.({
+      isWebAudio: false,
+      text,
+      durationMs: estimateSpeechDurationMs(text, rate),
+    });
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "en-US";
     utterance.volume = 1.0;
-    utterance.rate = getRate();
+    utterance.rate = rate;
     utterance.pitch = 1.0;
 
     if (!useDefaultVoice) {
@@ -152,7 +164,11 @@ export function createSpeechPlayer({
     utterance.onboundary = (event) => {
       if (speechGen !== gen) return;
       const charLen = Math.min(Math.max(event.charLength || 5, 3), 12);
-      onBoundary?.(Math.min(1.0, 0.62 + charLen * 0.04));
+      const charEnd =
+        typeof event.charIndex === "number"
+          ? event.charIndex + (event.charLength || 0)
+          : undefined;
+      onBoundary?.(Math.min(1.0, 0.62 + charLen * 0.04), charEnd);
     };
 
     let settled = false;
@@ -221,6 +237,7 @@ export function createSpeechPlayer({
     const advance = () => {
       if (finished || speechGen !== gen) return;
       finished = true;
+      onSegmentEnd?.({ text: item.text });
       cleanupActivePlayback();
       speaking = false;
       pump();
@@ -245,7 +262,11 @@ export function createSpeechPlayer({
               source.buffer = decoded;
               source.connect(graph.analyser);
               activeSource = source;
-              onAudioStart?.({ isWebAudio: true });
+              onAudioStart?.({
+                isWebAudio: true,
+                text: item.text,
+                durationMs: Math.max(300, Math.round(decoded.duration * 1000)),
+              });
               source.onended = advance;
               source.start(0);
               return;
@@ -269,7 +290,15 @@ export function createSpeechPlayer({
               speakBrowserFallback(item.text, gen, advance, false);
             };
             await audioEl.play();
-            onAudioStart?.({ isWebAudio: false });
+            const durationMs =
+              Number.isFinite(audioEl.duration) && audioEl.duration > 0
+                ? Math.round(audioEl.duration * 1000)
+                : estimateSpeechDurationMs(item.text, getRate());
+            onAudioStart?.({
+              isWebAudio: false,
+              text: item.text,
+              durationMs,
+            });
             return;
           } catch (playErr) {
             if (activeAudioEl) {
